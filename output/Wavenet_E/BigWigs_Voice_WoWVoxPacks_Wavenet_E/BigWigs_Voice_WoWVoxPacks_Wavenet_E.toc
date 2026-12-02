@@ -1,8 +1,8 @@
-## Interface: 120105
+## Interface: 120107
 ## AllowLoadGameType: standard
 
 ## Title: BigWigs |cffff7f3f+|r|cffffffffVoice: WoWVoxPacks (Wavenet_E)|r
-## Version: 12.1.5
+## Version: 12.1.7
 ## Notes: A plugin for BigWigs that will play Text-To-Speech sounds for boss abilities.
 ## Notes-deDE: A plugin for BigWigs that will play Text-To-Speech sounds for boss abilities.
 ## Notes-esES: A plugin for BigWigs that will play Text-To-Speech sounds for boss abilities.

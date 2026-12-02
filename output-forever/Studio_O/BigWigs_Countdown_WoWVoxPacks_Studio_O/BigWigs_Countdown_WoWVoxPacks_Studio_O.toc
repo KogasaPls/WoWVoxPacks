@@ -2,7 +2,7 @@
 ## AllowLoadGameType: camelot
 
 ## Title: BigWigs |cffff7f3f+|r|cffffffffCountdown: WoWVoxPacks (Studio_O)|r
-## Version: 12.1.5
+## Version: 12.1.7
 ## Notes: A BigWigs plugin that adds a new countdown voice pack.
 ## Author: KogasaPls
 

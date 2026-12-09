@@ -27,6 +27,7 @@ Debuff
 Dispel
 Done
 DropPool
+DropStar
 East
 Entertainer
 Feather
@@ -35,10 +36,12 @@ Fixate
 Frost
 Fung
 Gate
+GoLight
 Green
 HealAbsorb
 Hide
 Interrupt
+Large
 Left
 Light
 Linked
@@ -50,6 +53,7 @@ North
 Obelisk
 Orange
 Orb
+Pillar
 Purple
 Ranged
 Red
@@ -61,7 +65,9 @@ Safe
 Server
 Shroom
 Skull
+Small
 Soak
+Solo
 South
 Spread
 Stack

@@ -28,6 +28,12 @@
     "Text": "Add Soak"
   },
   {
+    "FileName": "add_spawns.ogg",
+    "DisplayName": "Add Spawns",
+    "FormattedDisplayName": "Add Spawns",
+    "Text": "Add Spawns"
+  },
+  {
     "FileName": "adds.ogg",
     "DisplayName": "Adds",
     "FormattedDisplayName": "Adds",
@@ -202,6 +208,12 @@
     "Text": "Bait Orbs"
   },
   {
+    "FileName": "bait_pool.ogg",
+    "DisplayName": "Bait Pool",
+    "FormattedDisplayName": "Bait Pool",
+    "Text": "Bait Pool"
+  },
+  {
     "FileName": "bait.ogg",
     "DisplayName": "Bait",
     "FormattedDisplayName": "Bait",
@@ -266,6 +278,12 @@
     "DisplayName": "Big Boom",
     "FormattedDisplayName": "Big Boom",
     "Text": "Big Boom"
+  },
+  {
+    "FileName": "blades.ogg",
+    "DisplayName": "Blades",
+    "FormattedDisplayName": "Blades",
+    "Text": "Blades"
   },
   {
     "FileName": "bladestorm.ogg",
@@ -436,6 +454,12 @@
     "Text": "Camp"
   },
   {
+    "FileName": "cannon.ogg",
+    "DisplayName": "Cannon",
+    "FormattedDisplayName": "Cannon",
+    "Text": "Cannon"
+  },
+  {
     "FileName": "cauterize.ogg",
     "DisplayName": "Cauterize",
     "FormattedDisplayName": "Cauterize",
@@ -578,6 +602,12 @@
     "DisplayName": "Crimson Vial",
     "FormattedDisplayName": "Crimson Vial",
     "Text": "Crimson Vial"
+  },
+  {
+    "FileName": "crystals.ogg",
+    "DisplayName": "Crystals",
+    "FormattedDisplayName": "Crystals",
+    "Text": "Crystals"
   },
   {
     "FileName": "damage_amp_in.ogg",
@@ -766,6 +796,12 @@
     "Text": "Divine Toll"
   },
   {
+    "FileName": "dmg_amp_inc.ogg",
+    "DisplayName": "Dmg amp inc",
+    "FormattedDisplayName": "Dmg amp inc",
+    "Text": "Dmg amp inc"
+  },
+  {
     "FileName": "dodge.ogg",
     "DisplayName": "Dodge",
     "FormattedDisplayName": "Dodge",
@@ -824,6 +860,12 @@
     "DisplayName": "Drop Pool",
     "FormattedDisplayName": "Drop Pool",
     "Text": "Drop Pool"
+  },
+  {
+    "FileName": "drop_star.ogg",
+    "DisplayName": "Drop Star",
+    "FormattedDisplayName": "Drop Star",
+    "Text": "Drop Star"
   },
   {
     "FileName": "eagle.ogg",
@@ -1066,6 +1108,12 @@
     "Text": "Five"
   },
   {
+    "FileName": "fixate_adds.ogg",
+    "DisplayName": "Fixate Adds",
+    "FormattedDisplayName": "Fixate Adds",
+    "Text": "Fixate Adds"
+  },
+  {
     "FileName": "fixate.ogg",
     "DisplayName": "Fixate",
     "FormattedDisplayName": "Fixate",
@@ -1186,6 +1234,12 @@
     "Text": "Get Orb"
   },
   {
+    "FileName": "get_safe.ogg",
+    "DisplayName": "Get Safe",
+    "FormattedDisplayName": "Get Safe",
+    "Text": "Get Safe"
+  },
+  {
     "FileName": "ghosts.ogg",
     "DisplayName": "Ghosts",
     "FormattedDisplayName": "Ghosts",
@@ -1202,6 +1256,12 @@
     "DisplayName": "Gloom-Spattered Dreadscale",
     "FormattedDisplayName": "Gloom-Spattered Dreadscale",
     "Text": "Gloom-Spattered Dreadscale"
+  },
+  {
+    "FileName": "go_light.ogg",
+    "DisplayName": "Go Light",
+    "FormattedDisplayName": "Go Light",
+    "Text": "Go Light"
   },
   {
     "FileName": "go_to_back_left.ogg",
@@ -1280,6 +1340,12 @@
     "DisplayName": "Heal Absorb",
     "FormattedDisplayName": "Heal Absorb",
     "Text": "Heal Absorb"
+  },
+  {
+    "FileName": "healer_adds.ogg",
+    "DisplayName": "Healer Adds",
+    "FormattedDisplayName": "Healer Adds",
+    "Text": "Healer Adds"
   },
   {
     "FileName": "healing_tide_totem.ogg",
@@ -1414,6 +1480,12 @@
     ]
   },
   {
+    "FileName": "interrupt_adds.ogg",
+    "DisplayName": "Interrupt Adds",
+    "FormattedDisplayName": "Interrupt Adds",
+    "Text": "Interrupt Adds"
+  },
+  {
     "FileName": "interrupt.ogg",
     "DisplayName": "Interrupt",
     "FormattedDisplayName": "Interrupt",
@@ -1498,6 +1570,12 @@
     "Text": "Knock"
   },
   {
+    "FileName": "large.ogg",
+    "DisplayName": "Large",
+    "FormattedDisplayName": "Large",
+    "Text": "Large"
+  },
+  {
     "FileName": "last_resort.ogg",
     "DisplayName": "Last Resort",
     "FormattedDisplayName": "Last Resort",
@@ -1552,6 +1630,12 @@
     ]
   },
   {
+    "FileName": "lines.ogg",
+    "DisplayName": "Lines",
+    "FormattedDisplayName": "Lines",
+    "Text": "Lines"
+  },
+  {
     "FileName": "linked.ogg",
     "DisplayName": "Linked",
     "FormattedDisplayName": "Linked",
@@ -1592,6 +1676,12 @@
     "DisplayName": "Mass Dispel",
     "FormattedDisplayName": "Mass Dispel",
     "Text": "Mass Dispel"
+  },
+  {
+    "FileName": "matrices.ogg",
+    "DisplayName": "Matrices",
+    "FormattedDisplayName": "Matrices",
+    "Text": "Matrices"
   },
   {
     "FileName": "memory_game.ogg",
@@ -1780,6 +1870,18 @@
     "Text": "Pillar of Frost"
   },
   {
+    "FileName": "pillar.ogg",
+    "DisplayName": "Pillar",
+    "FormattedDisplayName": "Pillar",
+    "Text": "Pillar"
+  },
+  {
+    "FileName": "pillars.ogg",
+    "DisplayName": "Pillars",
+    "FormattedDisplayName": "Pillars",
+    "Text": "Pillars"
+  },
+  {
     "FileName": "platform_break.ogg",
     "DisplayName": "Platform Break",
     "FormattedDisplayName": "Platform Break",
@@ -1910,6 +2012,12 @@
     "DisplayName": "Puzzle Box",
     "FormattedDisplayName": "Puzzle Box",
     "Text": "Puzzle Box"
+  },
+  {
+    "FileName": "puzzle.ogg",
+    "DisplayName": "Puzzle",
+    "FormattedDisplayName": "Puzzle",
+    "Text": "Puzzle"
   },
   {
     "FileName": "quills.ogg",
@@ -2260,6 +2368,18 @@
     "Text": "Skull"
   },
   {
+    "FileName": "slam.ogg",
+    "DisplayName": "Slam",
+    "FormattedDisplayName": "Slam",
+    "Text": "Slam"
+  },
+  {
+    "FileName": "small.ogg",
+    "DisplayName": "Small",
+    "FormattedDisplayName": "Small",
+    "Text": "Small"
+  },
+  {
     "FileName": "soak_back_left.ogg",
     "DisplayName": "Soak Back Left",
     "FormattedDisplayName": "Soak Back Left",
@@ -2372,6 +2492,12 @@
     "DisplayName": "Solar Eclipse",
     "FormattedDisplayName": "Solar Eclipse",
     "Text": "Solar Eclipse"
+  },
+  {
+    "FileName": "solo.ogg",
+    "DisplayName": "Solo",
+    "FormattedDisplayName": "Solo",
+    "Text": "Solo"
   },
   {
     "FileName": "soulstone.ogg",
@@ -2500,10 +2626,22 @@
     "Text": "Stack"
   },
   {
+    "FileName": "staff.ogg",
+    "DisplayName": "Staff",
+    "FormattedDisplayName": "Staff",
+    "Text": "Staff"
+  },
+  {
     "FileName": "stampeding_roar.ogg",
     "DisplayName": "Stampeding Roar",
     "FormattedDisplayName": "Stampeding Roar",
     "Text": "Stampeding Roar"
+  },
+  {
+    "FileName": "star_formation.ogg",
+    "DisplayName": "Star Formation",
+    "FormattedDisplayName": "Star Formation",
+    "Text": "Star Formation"
   },
   {
     "FileName": "stars.ogg",
@@ -2632,6 +2770,18 @@
     "Text": "Tank Combo"
   },
   {
+    "FileName": "tank_debuff.ogg",
+    "DisplayName": "Tank-Debuff",
+    "FormattedDisplayName": "Tank-Debuff",
+    "Text": "Tank-Debuff",
+    "Pronunciations": [
+      {
+        "Phrase": "Debuff",
+        "Ipa": "\u02C8di\u02D0b\u028Cf"
+      }
+    ]
+  },
+  {
     "FileName": "tank_hit.ogg",
     "DisplayName": "Tank-Hit",
     "FormattedDisplayName": "Tank-Hit",
@@ -2704,6 +2854,12 @@
     "Text": "Time Spiral"
   },
   {
+    "FileName": "time_to_kill.ogg",
+    "DisplayName": "Time to Kill",
+    "FormattedDisplayName": "Time to Kill",
+    "Text": "Time to Kill"
+  },
+  {
     "FileName": "time_to_throw.ogg",
     "DisplayName": "Time to Throw",
     "FormattedDisplayName": "Time to Throw",
@@ -2756,6 +2912,12 @@
     "DisplayName": "Tranquility",
     "FormattedDisplayName": "Tranquility",
     "Text": "Tranquility"
+  },
+  {
+    "FileName": "transition.ogg",
+    "DisplayName": "Transition",
+    "FormattedDisplayName": "Transition",
+    "Text": "Transition"
   },
   {
     "FileName": "tree_of_life.ogg",

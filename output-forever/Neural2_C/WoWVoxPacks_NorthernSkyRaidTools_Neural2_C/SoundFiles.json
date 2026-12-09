@@ -160,6 +160,12 @@
     "Text": "Drop Pool"
   },
   {
+    "FileName": "drop_star.ogg",
+    "DisplayName": "Drop Star",
+    "FormattedDisplayName": "Drop Star",
+    "Text": "Drop Star"
+  },
+  {
     "FileName": "east.ogg",
     "DisplayName": "East",
     "FormattedDisplayName": "East",
@@ -244,6 +250,12 @@
     "Text": "Gateway"
   },
   {
+    "FileName": "go_light.ogg",
+    "DisplayName": "Go Light",
+    "FormattedDisplayName": "Go Light",
+    "Text": "Go Light"
+  },
+  {
     "FileName": "go_to_back_left.ogg",
     "DisplayName": "Go to Back Left",
     "FormattedDisplayName": "Go to Back Left",
@@ -302,6 +314,12 @@
     "DisplayName": "Knock",
     "FormattedDisplayName": "Knock",
     "Text": "Knock"
+  },
+  {
+    "FileName": "large.ogg",
+    "DisplayName": "Large",
+    "FormattedDisplayName": "Large",
+    "Text": "Large"
   },
   {
     "FileName": "left.ogg",
@@ -380,6 +398,12 @@
     "DisplayName": "Orb",
     "FormattedDisplayName": "Orb",
     "Text": "Orb"
+  },
+  {
+    "FileName": "pillar.ogg",
+    "DisplayName": "Pillar",
+    "FormattedDisplayName": "Pillar",
+    "Text": "Pillar"
   },
   {
     "FileName": "preposition_at_circle.ogg",
@@ -508,6 +532,12 @@
     "Text": "Skull"
   },
   {
+    "FileName": "small.ogg",
+    "DisplayName": "Small",
+    "FormattedDisplayName": "Small",
+    "Text": "Small"
+  },
+  {
     "FileName": "soak_back_left.ogg",
     "DisplayName": "Soak Back Left",
     "FormattedDisplayName": "Soak Back Left",
@@ -602,6 +632,12 @@
     "DisplayName": "Soak",
     "FormattedDisplayName": "Soak",
     "Text": "Soak"
+  },
+  {
+    "FileName": "solo.ogg",
+    "DisplayName": "Solo",
+    "FormattedDisplayName": "Solo",
+    "Text": "Solo"
   },
   {
     "FileName": "south.ogg",

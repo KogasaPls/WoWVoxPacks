@@ -46,6 +46,12 @@
     "Text": "Bomb"
   },
   {
+    "FileName": "boss_buffed.ogg",
+    "DisplayName": "Boss Buffed",
+    "FormattedDisplayName": "Boss Buffed",
+    "Text": "Boss Buffed"
+  },
+  {
     "FileName": "boss.ogg",
     "DisplayName": "Boss",
     "FormattedDisplayName": "Boss",

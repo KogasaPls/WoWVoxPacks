@@ -400,6 +400,12 @@
     "Text": "Bop"
   },
   {
+    "FileName": "boss_buffed.ogg",
+    "DisplayName": "Boss Buffed",
+    "FormattedDisplayName": "Boss Buffed",
+    "Text": "Boss Buffed"
+  },
+  {
     "FileName": "boss_spawn.ogg",
     "DisplayName": "Boss Spawn",
     "FormattedDisplayName": "Boss Spawn",
@@ -854,6 +860,12 @@
     "DisplayName": "Dreamflight",
     "FormattedDisplayName": "Dreamflight",
     "Text": "Dreamflight"
+  },
+  {
+    "FileName": "drop_matrix.ogg",
+    "DisplayName": "Drop Matrix",
+    "FormattedDisplayName": "Drop Matrix",
+    "Text": "Drop Matrix"
   },
   {
     "FileName": "drop_pool.ogg",
@@ -1592,6 +1604,12 @@
     "DisplayName": "Left",
     "FormattedDisplayName": "Left",
     "Text": "Left"
+  },
+  {
+    "FileName": "lens_flare.ogg",
+    "DisplayName": "Lens Flare",
+    "FormattedDisplayName": "Lens Flare",
+    "Text": "Lens Flare"
   },
   {
     "FileName": "lichborne.ogg",

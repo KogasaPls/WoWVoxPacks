@@ -33,6 +33,7 @@ Dmg amp inc
 Dodge
 Don't soak
 Drag out
+Drop Matrix
 Drop Pool
 Egg Deadline
 Eggs
@@ -57,6 +58,7 @@ Interrupt Adds
 Interrupts
 Jump
 Knock
+Lens Flare
 Lines
 Matrices
 Memory Game
@@ -100,7 +102,6 @@ Symbiotic Relationship
 Tank Combo
 Tank-Debuff
 Tank-Hit
-Taunt
 Tether
 Time to Kill
 Time to Throw

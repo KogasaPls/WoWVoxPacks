@@ -1,4 +1,5 @@
 import importlib.util
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -150,6 +151,30 @@ class ExtractLorrgsVocabularyTests(unittest.TestCase):
 
             self.assertEqual(names, output.read_text(encoding="utf-8"))
             self.assertFalse(retired.exists())
+
+    def commit_in(self, directory):
+        git = ["git", "-C", str(directory), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "initial"], check=True)
+        return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+    def test_a_supplied_commit_is_recorded_as_given(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual("abc123", self.extractor.resolve_commit(Path(directory), "abc123"))
+
+    def test_a_checkout_supplies_its_own_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            head = self.commit_in(directory)
+            self.assertEqual(head, self.extractor.resolve_commit(Path(directory), None))
+
+    def test_an_unpacked_tarball_does_not_borrow_the_enclosing_repository(self):
+        """git rev-parse walks upward, so lorrgs-src inside this repo would record this repo's HEAD."""
+        with tempfile.TemporaryDirectory() as directory:
+            self.commit_in(directory)
+            source = Path(directory) / "lorrgs-src"
+            source.mkdir()
+            with self.assertRaisesRegex(ValueError, "--source-commit"):
+                self.extractor.resolve_commit(source, None)
 
 
 if __name__ == "__main__":

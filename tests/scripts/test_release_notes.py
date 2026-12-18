@@ -201,6 +201,101 @@ class GitTests(unittest.TestCase):
              "--repository", str(self.directory), *arguments], text=True,
         ).strip()
 
+    def update_outputs(self, *arguments, delimiters=None):
+        """Run update_commit.py with --output and parse the file the way the runner does.
+
+        Like the runner, a heredoc without its closing delimiter is an error, not the rest of
+        the file. Each heredoc's delimiter is appended to delimiters when given.
+        """
+        output = self.directory / "github-output.txt"
+        output.write_text("earlier=kept\n", encoding="utf-8")
+        self.update_subject("--output", str(output), *arguments)
+        values, lines = {}, iter(output.read_text(encoding="utf-8").splitlines())
+        for line in lines:
+            if "<<" in line:
+                key, delimiter = line.split("<<", 1)
+                body = []
+                for body_line in lines:
+                    if body_line == delimiter:
+                        break
+                    body.append(body_line)
+                else:
+                    raise AssertionError(f"Matching delimiter not found for {key}: {delimiter}")
+                values[key] = "\n".join(body)
+                if delimiters is not None:
+                    delimiters.append(delimiter)
+            else:
+                key, value = line.split("=", 1)
+                values[key] = value
+        return values
+
+    def test_each_run_picks_a_new_delimiter(self):
+        """A fixed delimiter is one an upstream file name could be named to end the list early."""
+        self.commit("feat(nsrt): add callouts", **{
+            "output/Test/WoWVoxPacks_NorthernSkyRaidTools_Test/Core.lua": "",
+        })
+        delimiters = []
+        self.update_outputs(delimiters=delimiters)
+        self.update_outputs(delimiters=delimiters)
+
+        self.assertEqual(4, len(delimiters))
+        self.assertEqual(2, len(set(delimiters)))
+        self.assertTrue(all(len(delimiter) >= 32 for delimiter in delimiters))
+
+    def test_update_outputs_list_every_rendered_callout_change(self):
+        """The PR body lists the same diff the title summarizes, across packs and flavors."""
+        self.commit("feat(nsrt): add callouts", **{
+            "output/Test/WoWVoxPacks_NorthernSkyRaidTools_Test/Core.lua":
+                'LSM:Register("sound", "Soak", path .. "soak.ogg")\n'
+                'LSM:Register("sound", "Old Trinket", path .. "old_trinket.ogg")\n',
+            "output-forever/Test/WoWVoxPacks_Callouts_Test/Core.lua":
+                'LSM:Register("sound", "WVP Test: Kick", path .. "kick.ogg")\n',
+        })
+        (self.directory / "output/Test/WoWVoxPacks_NorthernSkyRaidTools_Test/Core.lua").write_text(
+            'LSM:Register("sound", "Soak", path .. "soak.ogg")\n'
+            'LSM:Register("sound", "Bait Pool", path .. "bait_pool.ogg")\n'
+            'LSM:Register("sound", "Add Spawns", path .. "add_spawns.ogg")\n'
+            'LSM:Register("sound", "Blades", path .. "blades.ogg")\n'
+            'LSM:Register("sound", "Drop Matrix", path .. "drop_matrix.ogg")\n')
+        (self.directory / "output-forever/Test/WoWVoxPacks_Callouts_Test/Core.lua").write_text(
+            'LSM:Register("sound", "WVP Test: Kick", path .. "kick.ogg")\n'
+            'LSM:Register("sound", "WVP Test: Lens Flare", path .. "lens_flare.ogg")\n')
+
+        self.assertEqual({
+            "earlier": "kept",
+            "subject": "feat(packs): Callouts: add Lens Flare callout; "
+                       "Northern Sky Raid Tools: add Add Spawns, Bait Pool, Blades and 1 more callouts; "
+                       "remove Old Trinket callout",
+            "added": "Add Spawns\nBait Pool\nBlades\nDrop Matrix\nLens Flare",
+            "removed": "Old Trinket",
+        }, self.update_outputs())
+
+    def test_update_outputs_are_empty_when_no_callout_changed(self):
+        self.commit("feat(bigwigs_voice): add Kith'ix callouts", **{
+            "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/12345.ogg": "old recording",
+        })
+        (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/12345.ogg").write_text("new recording")
+
+        outputs = self.update_outputs("--bigwigs-version", "v12.1.5")
+
+        self.assertEqual("", outputs["added"])
+        self.assertEqual("", outputs["removed"])
+        self.assertEqual("feat(bigwigs_voice): sync ability callouts for BigWigs Voice v12.1.5", outputs["subject"])
+
+    def test_an_upstream_name_cannot_add_lines_or_outputs(self):
+        """Names are upstream file names; one must stay one line inside its own list."""
+        self.commit("feat(nsrt): add callouts", **{
+            "output/Test/WoWVoxPacks_NorthernSkyRaidTools_Test/Core.lua": "",
+        })
+        (self.directory / "output/Test/WoWVoxPacks_NorthernSkyRaidTools_Test/Core.lua").write_text(
+            'LSM:Register("sound", "Soak\\nEOF\\nneeds_update=true", path .. "a.ogg")\n'
+            'LSM:Register("sound", "VOCAB_EOF", path .. "b.ogg")\n')
+
+        outputs = self.update_outputs()
+
+        self.assertEqual({"earlier", "subject", "added", "removed"}, set(outputs))
+        self.assertEqual("Soak EOF needs_update=true\nVOCAB_EOF", outputs["added"])
+
     def test_updater_names_new_callouts_in_the_rendered_working_tree(self):
         self.commit("chore(nsrt): track Ula'tek egg deadline phrase", **{
             "nsrt__extra-vocabulary.txt": "Egg Deadline\n",

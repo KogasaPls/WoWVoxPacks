@@ -828,12 +828,64 @@ class HardeningTests(unittest.TestCase):
             self.assertIn("--json number,title", file, name)
             self.assertIn("select(.title == env.TITLE)", file, name)
 
-    def test_upstream_file_names_cannot_end_the_vocabulary_outputs(self):
-        updater = self.read("update.yml")
+    def test_the_pr_lists_the_callouts_the_build_rendered(self):
+        """Title and body come from one diff of the rendered Core.lua, never the vocabulary.
 
-        self.assertNotIn("VOCAB_EOF", updater)
-        self.assertIn('delimiter="VOCAB_${RANDOM}${RANDOM}${RANDOM}"', updater)
+        The script writes the lists to GITHUB_OUTPUT itself, behind a delimiter an upstream
+        file name cannot guess.
+        """
+        updater = self.read("update.yml")
+        build = job(updater, "create-pull-request")
+        describe = step(build, "Describe the rendered addon changes")
+        create_pr = step(build, "Create a pull request")
+
+        self.assertIn("id: update-description", describe)
+        self.assertIn('--forever-version "$FOREVER_VERSION" --output "$GITHUB_OUTPUT"', describe)
+        self.assertIn("New callouts:\n            ```\n            ${{ steps.update-description.outputs.added }}\n",
+                      create_pr)
+        self.assertIn("Removed callouts:\n            ```\n            ${{ steps.update-description.outputs.removed }}\n",
+                      create_pr)
+
+        vocabulary = job(updater, "check-nsrt-vocabulary")
+        self.assertNotRegex(vocabulary.split("\n    steps:", 1)[0], r"\b(added|removed):")
+        compare = step(vocabulary, "Compare against the tracked vocabulary")
+        self.assertNotRegex(compare, r"\bcomm\b|<<")
+        self.assertIn('echo "needs_update=${needs_update}" >> "$GITHUB_OUTPUT"', compare)
+        self.assertNotIn("outputs.added", updater.replace("steps.update-description.outputs.added", ""))
+        self.assertNotIn("outputs.removed", updater.replace("steps.update-description.outputs.removed", ""))
         self.assertNotIn("version_changed", updater)
+
+    def test_the_vocabulary_comparison_decides_per_file(self):
+        """A string upstream records moves files; a union would see no change and skip the build.
+
+        The log shows which names moved, and nothing upstream named can reach GITHUB_OUTPUT
+        or start a line as a workflow command.
+        """
+        compare = run_block(step(job(self.read("update.yml"), "check-nsrt-vocabulary"),
+                                 "Compare against the tracked vocabulary"))
+        cases = {
+            "unchanged": (("Soak\nRune\nRunOut\n", "Waves\n"), ("RunOut\nRune\nSoak\n", "Waves\n"),
+                          "false", []),
+            "comments only": (("# tracked\nSoak\n", "# tracked\n"),
+                              ("# regenerated\n# by update.yml\nSoak\n", "# regenerated\n"), "false", []),
+            "moved": (("Soak\n", "Waves\n"), ("Soak\nWaves\n", ""), "true", ["> Waves", "< Waves"]),
+            "added": (("Soak\n", ""), ("Soak\nBait Pool\n", ""), "true", ["> Bait Pool"]),
+            "removed": (("Soak\n", "Waves\n"), ("Soak\n", ""), "true", ["< Waves"]),
+            "command-like": (("Soak\n", ""), ("Soak\n::error::spoofed\n", ""), "true", ["> ::error::spoofed"]),
+        }
+        for label, (old, new, expected, logged) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                for name, tracked, generated in zip(("nsrt-vocabulary", "nsrt-alert-vocabulary"), old, new):
+                    (directory / f"{name}.txt").write_text("# header\n" + tracked, encoding="utf-8")
+                    (directory / f"{name}.new").write_text("# header\n" + generated, encoding="utf-8")
+                output = directory / "output.txt"
+                result = run_script(compare, directory, "exit 1\n", GITHUB_OUTPUT=str(output))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(f"needs_update={expected}\n", output.read_text())
+                lines = result.stdout.splitlines()
+                self.assertEqual(sorted(logged), sorted(line for line in lines if line.startswith(("<", ">"))))
+                self.assertFalse([line for line in lines if line.startswith("::")])
 
     def test_a_release_packages_and_tags_its_own_merge(self):
         release_creator = self.read("create-release.yml")

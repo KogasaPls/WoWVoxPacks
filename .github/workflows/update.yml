@@ -127,8 +127,6 @@ jobs:
       issues: write
     outputs:
       needs_update: ${{ steps.compare-vocabulary.outputs.needs_update }}
-      added: ${{ steps.compare-vocabulary.outputs.added }}
-      removed: ${{ steps.compare-vocabulary.outputs.removed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -214,37 +212,27 @@ jobs:
             --composed nsrt-composed-sites.txt
       - name: Compare against the tracked vocabulary
         id: compare-vocabulary
-        # comm collates with the ambient locale, so it has to agree with the C ordering the
-        # files were sorted in. Under en_US it does not: "Rune" and "RunOut" sort in
-        # opposite orders, and the branch vocabulary contains both, which had comm reporting
-        # Rune as simultaneously added and removed.
-        env:
-          LC_ALL: C
+        # The PR names the callouts from what the build renders, so this only decides whether
+        # to build.
         run: |
           # Compared per file, not as a union: a string upstream records moves from the
           # alert file to the sounds file, which a union comparison reads as no change.
           needs_update=false
           for name in nsrt-vocabulary nsrt-alert-vocabulary; do
-            cmp -s <(grep -v '^#' "${name}.txt" | sort) <(grep -v '^#' "${name}.new" | sort) \
-              || needs_update=true
+            grep -v '^#' "${name}.txt" | sort > "${name}.tracked"
+            grep -v '^#' "${name}.new" | sort > "${name}.generated"
+            if ! cmp -s "${name}.tracked" "${name}.generated"; then
+              needs_update=true
+              # diff prefixes every name, so none can start a workflow command.
+              echo "${name}.txt changes (< removed, > added):"
+              diff "${name}.tracked" "${name}.generated" || true
+            fi
           done
+          echo "needs_update=${needs_update}" >> "$GITHUB_OUTPUT"
           if [ "${needs_update}" = "false" ]; then
             echo "Vocabulary unchanged"
-            echo "needs_update=false" >> "$GITHUB_OUTPUT"
           else
-            cat nsrt-vocabulary.txt nsrt-alert-vocabulary.txt | grep -v '^#' | sort > old.txt
-            cat nsrt-vocabulary.new nsrt-alert-vocabulary.new | grep -v '^#' | sort > new.txt
-            echo "needs_update=true" >> "$GITHUB_OUTPUT"
-            # The lines are upstream file names, so a fixed delimiter could be ended early by one.
-            delimiter="VOCAB_${RANDOM}${RANDOM}${RANDOM}"
-            {
-              echo "added<<${delimiter}"
-              comm -13 old.txt new.txt
-              echo "${delimiter}"
-              echo "removed<<${delimiter}"
-              comm -23 old.txt new.txt
-              echo "${delimiter}"
-            } >> "$GITHUB_OUTPUT"
+            echo "Vocabulary changed"
           fi
       - name: Upload the new vocabulary
         if: steps.compare-vocabulary.outputs.needs_update == 'true'
@@ -547,14 +535,14 @@ jobs:
           python3 scripts/rendered_output.py collect --into "$RUNNER_TEMP/rendered-output"
       - name: Describe the rendered addon changes
         id: update-description
+        # Sets subject, and the added and removed callouts the rendered Core.lua registers.
         env:
           BIGWIGS_VERSION: ${{ needs.check-bigwigs-voice-version.outputs.bigwigs_version }}
           GAME_VERSION: ${{ needs.check-live-build.outputs.game_version }}
           FOREVER_VERSION: ${{ needs.check-forever-live-build.outputs.forever_game_version }}
         run: |
-          subject=$(python3 scripts/update_commit.py --bigwigs-version "$BIGWIGS_VERSION" --game-version "$GAME_VERSION" \
-            --forever-version "$FOREVER_VERSION")
-          echo "subject=$subject" >> "$GITHUB_OUTPUT"
+          python3 scripts/update_commit.py --bigwigs-version "$BIGWIGS_VERSION" --game-version "$GAME_VERSION" \
+            --forever-version "$FOREVER_VERSION" --output "$GITHUB_OUTPUT"
       - name: Create a pull request
         uses: peter-evans/create-pull-request@v8
         id: create-pull-request
@@ -571,12 +559,12 @@ jobs:
 
             New callouts:
             ```
-            ${{ needs.check-nsrt-vocabulary.outputs.added }}
+            ${{ steps.update-description.outputs.added }}
             ```
 
             Removed callouts:
             ```
-            ${{ needs.check-nsrt-vocabulary.outputs.removed }}
+            ${{ steps.update-description.outputs.removed }}
             ```
           branch: ci/update-${{ needs.check-bigwigs-voice-version.outputs.bigwigs_version }}-${{ github.run_id }}
           delete-branch: true

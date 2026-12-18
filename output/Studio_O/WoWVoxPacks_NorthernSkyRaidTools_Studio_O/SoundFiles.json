@@ -202,6 +202,12 @@
     "Text": "Avenging Wrath"
   },
   {
+    "FileName": "bait_end.ogg",
+    "DisplayName": "Bait End",
+    "FormattedDisplayName": "Bait End",
+    "Text": "Bait End"
+  },
+  {
     "FileName": "bait_orbs.ogg",
     "DisplayName": "Bait Orbs",
     "FormattedDisplayName": "Bait Orbs",
@@ -758,6 +764,30 @@
     "DisplayName": "Die by the Sword",
     "FormattedDisplayName": "Die by the Sword",
     "Text": "Die by the Sword"
+  },
+  {
+    "FileName": "dispel_debuff.ogg",
+    "DisplayName": "Dispel debuff",
+    "FormattedDisplayName": "Dispel debuff",
+    "Text": "Dispel debuff",
+    "Pronunciations": [
+      {
+        "Phrase": "debuff",
+        "Ipa": "\u02C8di\u02D0b\u028Cf"
+      }
+    ]
+  },
+  {
+    "FileName": "dispel_debuffs.ogg",
+    "DisplayName": "Dispel Debuffs",
+    "FormattedDisplayName": "Dispel Debuffs",
+    "Text": "Dispel Debuffs",
+    "Pronunciations": [
+      {
+        "Phrase": "Debuffs",
+        "Ipa": "\u02C8di\u02D0b\u028Cfs"
+      }
+    ]
   },
   {
     "FileName": "dispel.ogg",
@@ -1786,6 +1816,12 @@
     "Text": "Niuzao"
   },
   {
+    "FileName": "no_star.ogg",
+    "DisplayName": "No Star",
+    "FormattedDisplayName": "No Star",
+    "Text": "No Star"
+  },
+  {
     "FileName": "north.ogg",
     "DisplayName": "North",
     "FormattedDisplayName": "North",
@@ -1820,6 +1856,18 @@
     "DisplayName": "One",
     "FormattedDisplayName": "One",
     "Text": "One"
+  },
+  {
+    "FileName": "oracle_left.ogg",
+    "DisplayName": "Oracle Left",
+    "FormattedDisplayName": "Oracle Left",
+    "Text": "Oracle Left"
+  },
+  {
+    "FileName": "oracle_right.ogg",
+    "DisplayName": "Oracle Right",
+    "FormattedDisplayName": "Oracle Right",
+    "Text": "Oracle Right"
   },
   {
     "FileName": "orange.ogg",
@@ -2024,6 +2072,12 @@
     "DisplayName": "Push",
     "FormattedDisplayName": "Push",
     "Text": "Push"
+  },
+  {
+    "FileName": "pushback.ogg",
+    "DisplayName": "Pushback",
+    "FormattedDisplayName": "Pushback",
+    "Text": "Pushback"
   },
   {
     "FileName": "puzzle_box.ogg",
@@ -2932,6 +2986,12 @@
     "Text": "Tranquility"
   },
   {
+    "FileName": "transition_puzzle.ogg",
+    "DisplayName": "Transition Puzzle",
+    "FormattedDisplayName": "Transition Puzzle",
+    "Text": "Transition Puzzle"
+  },
+  {
     "FileName": "transition.ogg",
     "DisplayName": "Transition",
     "FormattedDisplayName": "Transition",
@@ -3110,6 +3170,12 @@
     "DisplayName": "Wings",
     "FormattedDisplayName": "Wings",
     "Text": "Wings"
+  },
+  {
+    "FileName": "wrong_target.ogg",
+    "DisplayName": "WRONG TARGET",
+    "FormattedDisplayName": "WRONG TARGET",
+    "Text": "WRONG TARGET"
   },
   {
     "FileName": "xuen.ogg",

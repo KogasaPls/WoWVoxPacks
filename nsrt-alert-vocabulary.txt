@@ -7,6 +7,7 @@ AoE
 Arrows
 Aura of Wrath
 Bait
+Bait End
 Bait Orbs
 Bait Pool
 Beams
@@ -26,6 +27,8 @@ Darkness
 Debuffs
 Defensives
 Devotion Aura
+Dispel debuff
+Dispel Debuffs
 Dispels
 Dmg amp
 Dmg amp in
@@ -66,6 +69,8 @@ Memory Game
 Mind Controls
 Next Hit
 Number Game
+Oracle Left
+Oracle Right
 Orb deadline
 Orbs
 Peace Aura
@@ -76,6 +81,7 @@ Poison Add
 Pre-Pot
 Pre-Spread
 Push
+Pushback
 Puzzle
 Quills
 Sacred Toll
@@ -107,7 +113,9 @@ Tether
 Time to Kill
 Time to Throw
 Transition
+Transition Puzzle
 Watch Side
 Waves
 Wind-Debuffs
+WRONG TARGET
 Your Interrupt

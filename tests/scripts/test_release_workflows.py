@@ -1,8 +1,11 @@
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -19,6 +22,25 @@ def job(workflow: str, name: str) -> str:
 def step(job_text: str, name: str) -> str:
     """One step's YAML, from its name to the next step."""
     return job_text.split(f"- name: {name}\n", 1)[1].split("\n      - ", 1)[0]
+
+
+def run_block(step_text: str) -> str:
+    """A step's `run: |` script, dedented as the runner sees it."""
+    return textwrap.dedent(step_text.split("run: |\n", 1)[1])
+
+
+def run_script(script: str, directory: Path, fake_gh: str, **environment: str):
+    """Run a workflow script under `bash -e` with a stub gh first on PATH."""
+    bin_directory = directory / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    gh = bin_directory / "gh"
+    gh.write_text("#!/bin/bash\n" + fake_gh, encoding="utf-8")
+    gh.chmod(0o755)
+    (directory / "script.sh").write_text(script, encoding="utf-8")
+    return subprocess.run(
+        ["bash", "-e", "script.sh"], cwd=directory, capture_output=True, text=True,
+        env={**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}", **environment},
+    )
 
 
 def checkout_steps(workflow: str) -> list[str]:
@@ -824,6 +846,133 @@ class HardeningTests(unittest.TestCase):
 
     def test_the_gcp_key_file_is_never_committed(self):
         self.assertIn("\ngha-creds-*.json\n", (REPOSITORY_ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+
+class UpdateFetchTests(unittest.TestCase):
+    # Logs each call. FILE answers successive contents reads (comma-separated, the last
+    # repeating) and REPO the repository check: ok, 404, 500, bare404 (gh's non-JSON form)
+    # or notfound (the message with no status).
+    FAKE_GH = textwrap.dedent("""\
+        echo "gh $*" >> calls.log
+        case "$*" in
+          *contents/bigwigs-voice-version.txt*)
+            IFS=, read -ra modes <<< "$FILE"
+            n=$(grep -c contents/ calls.log)
+            mode=${modes[n - 1]:-${modes[-1]}} ;;
+          *) mode=$REPO ;;
+        esac
+        case "$mode" in
+          ok) [[ "$*" == *--silent* ]] || printf 'v12.1.0.4\\n' ;;
+          404) echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+          bare404) echo 'HTTP 404: Not Found (https://api.github.com/repos/owner/repo)' >&2; exit 1 ;;
+          notfound) echo 'gh: Not Found' >&2; exit 1 ;;
+          *) echo '{"message":"Server Error"}'; echo 'gh: Server Error (HTTP 500)' >&2; exit 1 ;;
+        esac
+        """)
+
+    def setUp(self):
+        self.updater = (REPOSITORY_ROOT / ".github/workflows/update.yml").read_text(encoding="utf-8")
+        self.check = job(self.updater, "check-bigwigs-voice-version")
+
+    def previous_version(self, file_mode, repo_mode="ok"):
+        """Run the fetch, then the compare step if it passed.
+
+        Returns the fetch result, needs_update, the fetched version, and the logged calls.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "version.txt").write_text("v12.1.0.4\n", encoding="utf-8")
+            (directory / "calls.log").touch()
+            (directory / "bin").mkdir()
+            (directory / "bin/sleep").write_text('#!/bin/bash\necho "sleep $*" >> calls.log\n')
+            (directory / "bin/sleep").chmod(0o755)
+            output = directory / "output.txt"
+            output.touch()
+            environment = {"FILE": file_mode, "REPO": repo_mode, "GITHUB_REPOSITORY": "owner/repo",
+                           "GITHUB_OUTPUT": str(output), "FORCE": "false"}
+            fetch = run_script(run_block(step(self.check, "Get previous version")), directory,
+                               self.FAKE_GH, **environment)
+            calls = (directory / "calls.log").read_text().splitlines()
+            previous = directory / "previous-version.txt"
+            version = previous.read_text() if previous.exists() else None
+            if fetch.returncode != 0:
+                return fetch, None, version, calls
+            compare = run_script(run_block(step(self.check, "Compare versions")), directory,
+                                 self.FAKE_GH, **environment)
+            self.assertEqual(0, compare.returncode, compare.stderr)
+            needs_update = re.search(r"(?m)^needs_update=(\w+)$", output.read_text()).group(1)
+            return fetch, needs_update, version, calls
+
+    @staticmethod
+    def reads(calls):
+        return sum("contents/bigwigs-voice-version.txt" in call for call in calls)
+
+    def test_an_unchanged_version_starts_no_build(self):
+        fetch, needs_update, version, calls = self.previous_version("ok")
+
+        self.assertEqual(0, fetch.returncode, fetch.stderr)
+        self.assertEqual("false", needs_update)
+        self.assertEqual(1, self.reads(calls))
+
+    def test_a_missing_version_file_builds_as_a_first_run(self):
+        """A 404 is an answer, not a blip: it is never retried and never slept on."""
+        fetch, needs_update, version, calls = self.previous_version("404")
+
+        self.assertEqual(0, fetch.returncode, fetch.stderr)
+        self.assertEqual("true", needs_update)
+        self.assertIsNone(version)
+        self.assertEqual(1, self.reads(calls))
+        self.assertFalse([call for call in calls if call.startswith("sleep")])
+
+    def test_a_transient_error_is_retried(self):
+        fetch, needs_update, version, calls = self.previous_version("500,ok")
+
+        self.assertEqual(0, fetch.returncode, fetch.stderr)
+        self.assertEqual("v12.1.0.4\n", version)
+        self.assertEqual("false", needs_update)
+        self.assertEqual(2, self.reads(calls))
+        self.assertIn("sleep 10", calls)
+
+    def test_an_error_that_outlasts_the_retries_fails(self):
+        fetch, needs_update, version, calls = self.previous_version("500")
+
+        self.assertNotEqual(0, fetch.returncode)
+        self.assertIsNone(needs_update)
+        self.assertEqual(3, self.reads(calls))
+        self.assertEqual(["sleep 10", "sleep 10"], [call for call in calls if call.startswith("sleep")])
+
+    def test_a_failed_lookup_fails_rather_than_starting_a_build(self):
+        """The compare step reads a missing file as a first run, which pays for a full build.
+
+        Only gh's own "(HTTP 404)" form means the file is missing; a message that merely
+        mentions 404 or Not Found is some other failure.
+        """
+        for file_mode, repo_mode in (("500", "ok"), ("404", "404"), ("404", "500"),
+                                     ("bare404", "ok"), ("notfound", "ok")):
+            with self.subTest(file=file_mode, repo=repo_mode):
+                fetch, needs_update, version, calls = self.previous_version(file_mode, repo_mode)
+                self.assertNotEqual(0, fetch.returncode)
+                self.assertIsNone(needs_update)
+                self.assertIsNone(version)
+
+    def test_the_token_reaches_gh_through_the_environment(self):
+        previous = step(self.check, "Get previous version")
+
+        self.assertIn("GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}", previous.split("run: |", 1)[0])
+        self.assertNotIn("${{", run_block(previous))
+        self.assertNotIn("|| true", previous)
+
+    def test_nsrt_downloads_its_default_branch_without_an_api_lookup(self):
+        download = step(job(self.updater, "check-nsrt-vocabulary"), "Download the NSRT default branch")
+
+        self.assertIn("curl -sfL https://github.com/Reloe/NorthernSkyRaidTools/archive/HEAD.tar.gz", download)
+        self.assertIn("| tar -xz -C nsrt-src --strip-components=1", download)
+        commands = re.sub(r"(?m)^\s*#.*\n", "", run_block(download))
+        self.assertNotIn("gh api", commands)
+        self.assertNotRegex(commands, r"releases|refs/tags|/tarball/|\$\{\{")
+
+    def test_no_debug_listing_is_left_in_the_updater(self):
+        self.assertNotRegex(self.updater, r"(?m)^\s*ls\b")
 
 
 if __name__ == "__main__":

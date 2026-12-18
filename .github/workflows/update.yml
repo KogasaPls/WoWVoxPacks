@@ -62,13 +62,32 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh api repos/BigWigsMods/BigWigs_Voice/releases/latest --jq .tag_name > version.txt
       - name: Get previous version
+        # Only a missing file means no previous version, which the compare step builds for.
+        # Any other error fails here, or it would read as an upstream change and start a build.
+        # This job has no continue-on-error, so a transient error is retried first.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -sf -L \
-            -H "Accept: application/vnd.github.raw+json" \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${{ github.repository }}/contents/bigwigs-voice-version.txt" \
-            -o previous-version.txt || true
+          for attempt in 1 2 3; do
+            if gh api -H "Accept: application/vnd.github.raw+json" \
+                "repos/$GITHUB_REPOSITORY/contents/bigwigs-voice-version.txt" \
+                > previous-version.txt 2> previous-version.err; then
+              exit 0
+            fi
+            cat previous-version.err >&2
+            # gh writes the error body to stdout, so the file holds JSON rather than a version.
+            rm -f previous-version.txt
+            if grep -q '(HTTP 404)' previous-version.err; then
+              # A token that cannot see the repository gets 404 too, so check it can.
+              gh api "repos/$GITHUB_REPOSITORY" --silent
+              echo "bigwigs-voice-version.txt does not exist yet"
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 10
+            fi
+          done
+          exit 1
       - name: Compare versions
         id: compare-versions
         # The version file is the only thing standing between upstream and a rebuild, so
@@ -120,18 +139,14 @@ jobs:
             !/output-forever/
           sparse-checkout-cone-mode: false
       - name: Download the NSRT default branch
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # The default branch, not releases/latest. NSRT tags rarely relative to how often
           # it adds callouts: release 12.0.114 sat 21 callouts behind main, so tracking
           # releases meant the vocabulary was reliably stale. The branch is also the layout
           # the extract step already had to cope with (nested under NorthernSkyRaidTools/,
-          # where a release tarball is flat).
-          branch=$(gh api repos/Reloe/NorthernSkyRaidTools --jq .default_branch)
-          echo "NSRT default branch: ${branch}"
+          # where a release tarball is flat). archive/HEAD serves the default branch.
           mkdir -p nsrt-src
-          curl -sfL "https://github.com/Reloe/NorthernSkyRaidTools/archive/refs/heads/${branch}.tar.gz" \
+          curl -sfL https://github.com/Reloe/NorthernSkyRaidTools/archive/HEAD.tar.gz \
             | tar -xz -C nsrt-src --strip-components=1
       - name: Extract the callout vocabulary
         id: extract
@@ -449,9 +464,6 @@ jobs:
         with:
           filter: blob:none
           fetch-depth: 0
-      - name: List files in the repository
-        run: |
-          ls ${{ github.workspace }}
       - name: Read new version
         id: read-version
         run: |

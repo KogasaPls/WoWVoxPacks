@@ -51,6 +51,7 @@ Moon
 Move
 Next
 North
+NoStar
 Obelisk
 Orange
 Orb

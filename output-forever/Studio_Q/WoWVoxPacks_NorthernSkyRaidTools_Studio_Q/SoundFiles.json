@@ -376,6 +376,12 @@
     "Text": "Nine"
   },
   {
+    "FileName": "no_star.ogg",
+    "DisplayName": "No Star",
+    "FormattedDisplayName": "No Star",
+    "Text": "No Star"
+  },
+  {
     "FileName": "north.ogg",
     "DisplayName": "North",
     "FormattedDisplayName": "North",

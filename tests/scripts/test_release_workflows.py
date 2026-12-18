@@ -1,8 +1,11 @@
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -19,6 +22,25 @@ def job(workflow: str, name: str) -> str:
 def step(job_text: str, name: str) -> str:
     """One step's YAML, from its name to the next step."""
     return job_text.split(f"- name: {name}\n", 1)[1].split("\n      - ", 1)[0]
+
+
+def run_block(step_text: str) -> str:
+    """A step's `run: |` script, dedented as the runner sees it."""
+    return textwrap.dedent(step_text.split("run: |\n", 1)[1])
+
+
+def run_script(script: str, directory: Path, fake_gh: str, **environment: str):
+    """Run a workflow script under `bash -e` with a stub gh first on PATH."""
+    bin_directory = directory / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    gh = bin_directory / "gh"
+    gh.write_text("#!/bin/bash\n" + fake_gh, encoding="utf-8")
+    gh.chmod(0o755)
+    (directory / "script.sh").write_text(script, encoding="utf-8")
+    return subprocess.run(
+        ["bash", "-e", "script.sh"], cwd=directory, capture_output=True, text=True,
+        env={**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}", **environment},
+    )
 
 
 def checkout_steps(workflow: str) -> list[str]:
@@ -787,31 +809,202 @@ class HardeningTests(unittest.TestCase):
         self.assertIn('elif [ "${listed}" -ne 0 ]; then\n              exit "${listed}"', follow)
         self.assertLess(follow.index("listed=$?"), follow.index('echo "game_version=${game_version}"'))
 
-    def test_check_failure_issues_close_when_the_check_recovers(self):
-        updater = self.read("update.yml")
-        for name, title in (("check-nsrt-vocabulary", "The NSRT vocabulary check is failing"),
-                            ("check-live-build", "The live build check is failing"),
-                            ("check-forever-live-build", "The Forever live build check is failing")):
-            close = step(job(updater, name), "Close the issue once this check passes again")
-            self.assertIn("if: success()", close, name)
-            self.assertIn(f"TITLE: {title}", close, name)
-            self.assertIn("select(.title == env.TITLE)", close, name)
-            self.assertIn('gh issue close "$number"', close, name)
+    CHECKS = {
+        "check-nsrt-vocabulary": ("NSRT", "The NSRT vocabulary check is failing"),
+        "check-live-build": ("LIVE", "The live build check is failing"),
+        "check-forever-live-build": ("FOREVER", "The Forever live build check is failing"),
+    }
 
-    def test_check_failure_issues_are_found_by_exact_title(self):
+    def test_only_the_reporter_can_write_issues(self):
+        """The checks parse untrusted upstream content, so none of them may write issues."""
         updater = self.read("update.yml")
-        for name in ("check-nsrt-vocabulary", "check-live-build", "check-forever-live-build"):
-            file = step(job(updater, name), "File an issue when this check fails")
-            self.assertIn('number=$(TITLE="$title" gh issue list', file, name)
-            self.assertIn("--json number,title", file, name)
-            self.assertIn("select(.title == env.TITLE)", file, name)
+        reporter = job(updater, "report-check-failures")
+        header = reporter.split("\n    steps:", 1)[0]
 
-    def test_upstream_file_names_cannot_end_the_vocabulary_outputs(self):
+        self.assertIn("    needs: [ check-nsrt-vocabulary, check-live-build, check-forever-live-build ]\n", header)
+        self.assertIn("    if: ${{ !cancelled() }}\n", header)
+        self.assertIn("    permissions:\n      issues: write\n    steps:", reporter)
+        self.assertNotIn("actions/checkout", reporter)
+        self.assertNotIn("continue-on-error:", reporter)
+        for name in self.CHECKS:
+            check = job(updater, name)
+            self.assertIn("    permissions:\n      contents: read\n    outputs:", check, name)
+            self.assertNotIn("gh issue", check, name)
+
+    def test_each_check_reports_ok_only_from_its_last_step(self):
+        """A check that stops early must leave ok unset; its result is no signal under continue-on-error."""
         updater = self.read("update.yml")
+        for name, (prefix, _) in self.CHECKS.items():
+            check = job(updater, name)
+            self.assertIn("continue-on-error: true", check.split("\n    steps:", 1)[0], name)
+            self.assertIn("      ok: ${{ steps.passed.outputs.ok }}\n", check, name)
+            last = re.split(r"(?m)^      - ", check)[-1]
+            self.assertTrue(last.startswith("name: Mark this check as passed\n"), name)
+            self.assertIn("id: passed", last, name)
+            self.assertIn('run: echo "ok=true" >> "$GITHUB_OUTPUT"', last, name)
+            self.assertNotIn("if:", last, name)
+            env = step(job(updater, "report-check-failures"), "File, update or close each check's failure issue")
+            self.assertIn(f"{prefix}_OK: ${{{{ needs.{name}.outputs.ok }}}}", env, name)
+            self.assertIn(f"{prefix}_RESULT: ${{{{ needs.{name}.result }}}}", env, name)
 
-        self.assertNotIn("VOCAB_EOF", updater)
-        self.assertIn('delimiter="VOCAB_${RANDOM}${RANDOM}${RANDOM}"', updater)
+    def test_no_check_failure_holds_back_the_build(self):
+        """The reporter waits on the checks; the build must never wait on the reporter."""
+        updater = self.read("update.yml")
+        header = job(updater, "create-pull-request").split("\n    steps:", 1)[0]
+
+        self.assertNotIn("report-check-failures", header)
+        self.assertNotIn("needs.check-nsrt-vocabulary.result", header)
+        self.assertNotIn("needs.check-nsrt-vocabulary.outputs.ok", header)
+        for name in self.CHECKS:
+            self.assertIn(f" {name}", header.split("needs:", 1)[1].split("\n", 1)[0], name)
+
+    # Logs every call, lists the open issues in OPEN (JSON, title to numbers) for TITLE, and
+    # fails any call that mentions FAIL_TITLE or starts with FAIL_CALL.
+    FAKE_GH = textwrap.dedent("""\
+        echo "$*" >> "$LOG"
+        if { [ -n "$FAIL_TITLE" ] && [[ "$*" == *"$FAIL_TITLE"* ]]; } \\
+            || { [ -n "$FAIL_CALL" ] && [[ "$*" == "$FAIL_CALL"* ]]; }; then
+          echo 'gh: Server Error (HTTP 500)' >&2
+          exit 1
+        fi
+        if [ "$1 $2" = "issue list" ]; then
+          python3 -c 'import json, os; [print(n) for n in json.loads(os.environ["OPEN"]).get(os.environ["TITLE"], [])]'
+        fi
+        """)
+
+    def report(self, open_issues, fail_title="", fail_call="", **checks):
+        """Run the reporter; checks maps a prefix to (result, ok). Returns its exit code and gh calls."""
+        script = run_block(step(job(self.read("update.yml"), "report-check-failures"),
+                                "File, update or close each check's failure issue"))
+        environment = {"OPEN": json.dumps(open_issues), "FAIL_TITLE": fail_title, "FAIL_CALL": fail_call,
+                       "RUN_URL": "https://example.invalid/runs/1"}
+        for prefix in ("NSRT", "LIVE", "FOREVER"):
+            result, ok = checks.get(prefix, ("success", "true"))
+            environment[f"{prefix}_RESULT"], environment[f"{prefix}_OK"] = result, ok
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            log = directory / "gh.log"
+            log.touch()
+            completed = run_script(script, directory, self.FAKE_GH, LOG=str(log), **environment)
+            calls = [line for line in log.read_text().splitlines() if not line.startswith("issue list")]
+            return completed.returncode, calls
+
+    def test_a_failing_check_files_its_issue_once(self):
+        live = "The live build check is failing"
+        for label, outcome in (("failed before its last step", ("success", "")),
+                               ("timed out", ("cancelled", "")),
+                               ("failed", ("failure", ""))):
+            with self.subTest(label):
+                code, calls = self.report({}, LIVE=outcome)
+                self.assertEqual(0, code)
+                self.assertEqual([f"issue create --title {live} --body https://example.invalid/runs/1"], calls)
+
+    def test_a_check_still_failing_comments_on_the_open_issue(self):
+        nsrt = "The NSRT vocabulary check is failing"
+        code, calls = self.report({nsrt: [12, 15]}, NSRT=("success", ""))
+
+        self.assertEqual(0, code)
+        self.assertEqual(["issue comment 12 --body Still failing: https://example.invalid/runs/1"], calls)
+
+    def test_a_recovered_check_closes_every_open_issue(self):
+        forever = "The Forever live build check is failing"
+        code, calls = self.report({forever: [3, 4]})
+
+        self.assertEqual(0, code)
+        self.assertEqual(["issue close 3 --comment Passing again: https://example.invalid/runs/1",
+                          "issue close 4 --comment Passing again: https://example.invalid/runs/1"], calls)
+
+    def test_one_issue_failing_to_close_still_closes_the_rest(self):
+        forever = "The Forever live build check is failing"
+        code, calls = self.report({forever: [3, 4]}, fail_call="issue close 3 ")
+
+        self.assertNotEqual(0, code)
+        self.assertEqual(["issue close 3 --comment Passing again: https://example.invalid/runs/1",
+                          "issue close 4 --comment Passing again: https://example.invalid/runs/1"], calls)
+
+    def test_a_skipped_check_neither_files_nor_closes(self):
+        live = "The live build check is failing"
+        code, calls = self.report({live: [8]}, LIVE=("skipped", ""))
+
+        self.assertEqual(0, code)
+        self.assertEqual([], calls)
+
+    def test_one_title_failing_to_report_still_reports_the_others(self):
+        nsrt, live = "The NSRT vocabulary check is failing", "The live build check is failing"
+        code, calls = self.report({live: [5]}, fail_title=nsrt, NSRT=("success", ""),
+                                  LIVE=("success", ""), FOREVER=("success", ""))
+
+        self.assertNotEqual(0, code)
+        self.assertEqual([
+            "issue comment 5 --body Still failing: https://example.invalid/runs/1",
+            "issue create --title The Forever live build check is failing --body https://example.invalid/runs/1",
+        ], calls)
+
+    def test_a_failed_issue_lookup_never_files_a_duplicate(self):
+        nsrt = "The NSRT vocabulary check is failing"
+        code, calls = self.report({nsrt: [12]}, fail_title=nsrt, NSRT=("success", ""))
+
+        self.assertNotEqual(0, code)
+        self.assertEqual([], calls)
+
+    def test_the_pr_lists_the_callouts_the_build_rendered(self):
+        """Title and body come from one diff of the rendered Core.lua, never the vocabulary.
+
+        The script writes the lists to GITHUB_OUTPUT itself, behind a delimiter an upstream
+        file name cannot guess.
+        """
+        updater = self.read("update.yml")
+        build = job(updater, "create-pull-request")
+        describe = step(build, "Describe the rendered addon changes")
+        create_pr = step(build, "Create a pull request")
+
+        self.assertIn("id: update-description", describe)
+        self.assertIn('--forever-version "$FOREVER_VERSION" --output "$GITHUB_OUTPUT"', describe)
+        self.assertIn("New callouts:\n            ```\n            ${{ steps.update-description.outputs.added }}\n",
+                      create_pr)
+        self.assertIn("Removed callouts:\n            ```\n            ${{ steps.update-description.outputs.removed }}\n",
+                      create_pr)
+
+        vocabulary = job(updater, "check-nsrt-vocabulary")
+        self.assertNotRegex(vocabulary.split("\n    steps:", 1)[0], r"\b(added|removed):")
+        compare = step(vocabulary, "Compare against the tracked vocabulary")
+        self.assertNotRegex(compare, r"\bcomm\b|<<")
+        self.assertIn('echo "needs_update=${needs_update}" >> "$GITHUB_OUTPUT"', compare)
+        self.assertNotIn("outputs.added", updater.replace("steps.update-description.outputs.added", ""))
+        self.assertNotIn("outputs.removed", updater.replace("steps.update-description.outputs.removed", ""))
         self.assertNotIn("version_changed", updater)
+
+    def test_the_vocabulary_comparison_decides_per_file(self):
+        """A string upstream records moves files; a union would see no change and skip the build.
+
+        The log shows which names moved, and nothing upstream named can reach GITHUB_OUTPUT
+        or start a line as a workflow command.
+        """
+        compare = run_block(step(job(self.read("update.yml"), "check-nsrt-vocabulary"),
+                                 "Compare against the tracked vocabulary"))
+        cases = {
+            "unchanged": (("Soak\nRune\nRunOut\n", "Waves\n"), ("RunOut\nRune\nSoak\n", "Waves\n"),
+                          "false", []),
+            "comments only": (("# tracked\nSoak\n", "# tracked\n"),
+                              ("# regenerated\n# by update.yml\nSoak\n", "# regenerated\n"), "false", []),
+            "moved": (("Soak\n", "Waves\n"), ("Soak\nWaves\n", ""), "true", ["> Waves", "< Waves"]),
+            "added": (("Soak\n", ""), ("Soak\nBait Pool\n", ""), "true", ["> Bait Pool"]),
+            "removed": (("Soak\n", "Waves\n"), ("Soak\n", ""), "true", ["< Waves"]),
+            "command-like": (("Soak\n", ""), ("Soak\n::error::spoofed\n", ""), "true", ["> ::error::spoofed"]),
+        }
+        for label, (old, new, expected, logged) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                for name, tracked, generated in zip(("nsrt-vocabulary", "nsrt-alert-vocabulary"), old, new):
+                    (directory / f"{name}.txt").write_text("# header\n" + tracked, encoding="utf-8")
+                    (directory / f"{name}.new").write_text("# header\n" + generated, encoding="utf-8")
+                output = directory / "output.txt"
+                result = run_script(compare, directory, "exit 1\n", GITHUB_OUTPUT=str(output))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(f"needs_update={expected}\n", output.read_text())
+                lines = result.stdout.splitlines()
+                self.assertEqual(sorted(logged), sorted(line for line in lines if line.startswith(("<", ">"))))
+                self.assertFalse([line for line in lines if line.startswith("::")])
 
     def test_a_release_packages_and_tags_its_own_merge(self):
         release_creator = self.read("create-release.yml")
@@ -824,6 +1017,133 @@ class HardeningTests(unittest.TestCase):
 
     def test_the_gcp_key_file_is_never_committed(self):
         self.assertIn("\ngha-creds-*.json\n", (REPOSITORY_ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+
+class UpdateFetchTests(unittest.TestCase):
+    # Logs each call. FILE answers successive contents reads (comma-separated, the last
+    # repeating) and REPO the repository check: ok, 404, 500, bare404 (gh's non-JSON form)
+    # or notfound (the message with no status).
+    FAKE_GH = textwrap.dedent("""\
+        echo "gh $*" >> calls.log
+        case "$*" in
+          *contents/bigwigs-voice-version.txt*)
+            IFS=, read -ra modes <<< "$FILE"
+            n=$(grep -c contents/ calls.log)
+            mode=${modes[n - 1]:-${modes[-1]}} ;;
+          *) mode=$REPO ;;
+        esac
+        case "$mode" in
+          ok) [[ "$*" == *--silent* ]] || printf 'v12.1.0.4\\n' ;;
+          404) echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+          bare404) echo 'HTTP 404: Not Found (https://api.github.com/repos/owner/repo)' >&2; exit 1 ;;
+          notfound) echo 'gh: Not Found' >&2; exit 1 ;;
+          *) echo '{"message":"Server Error"}'; echo 'gh: Server Error (HTTP 500)' >&2; exit 1 ;;
+        esac
+        """)
+
+    def setUp(self):
+        self.updater = (REPOSITORY_ROOT / ".github/workflows/update.yml").read_text(encoding="utf-8")
+        self.check = job(self.updater, "check-bigwigs-voice-version")
+
+    def previous_version(self, file_mode, repo_mode="ok"):
+        """Run the fetch, then the compare step if it passed.
+
+        Returns the fetch result, needs_update, the fetched version, and the logged calls.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "version.txt").write_text("v12.1.0.4\n", encoding="utf-8")
+            (directory / "calls.log").touch()
+            (directory / "bin").mkdir()
+            (directory / "bin/sleep").write_text('#!/bin/bash\necho "sleep $*" >> calls.log\n')
+            (directory / "bin/sleep").chmod(0o755)
+            output = directory / "output.txt"
+            output.touch()
+            environment = {"FILE": file_mode, "REPO": repo_mode, "GITHUB_REPOSITORY": "owner/repo",
+                           "GITHUB_OUTPUT": str(output), "FORCE": "false"}
+            fetch = run_script(run_block(step(self.check, "Get previous version")), directory,
+                               self.FAKE_GH, **environment)
+            calls = (directory / "calls.log").read_text().splitlines()
+            previous = directory / "previous-version.txt"
+            version = previous.read_text() if previous.exists() else None
+            if fetch.returncode != 0:
+                return fetch, None, version, calls
+            compare = run_script(run_block(step(self.check, "Compare versions")), directory,
+                                 self.FAKE_GH, **environment)
+            self.assertEqual(0, compare.returncode, compare.stderr)
+            needs_update = re.search(r"(?m)^needs_update=(\w+)$", output.read_text()).group(1)
+            return fetch, needs_update, version, calls
+
+    @staticmethod
+    def reads(calls):
+        return sum("contents/bigwigs-voice-version.txt" in call for call in calls)
+
+    def test_an_unchanged_version_starts_no_build(self):
+        fetch, needs_update, version, calls = self.previous_version("ok")
+
+        self.assertEqual(0, fetch.returncode, fetch.stderr)
+        self.assertEqual("false", needs_update)
+        self.assertEqual(1, self.reads(calls))
+
+    def test_a_missing_version_file_builds_as_a_first_run(self):
+        """A 404 is an answer, not a blip: it is never retried and never slept on."""
+        fetch, needs_update, version, calls = self.previous_version("404")
+
+        self.assertEqual(0, fetch.returncode, fetch.stderr)
+        self.assertEqual("true", needs_update)
+        self.assertIsNone(version)
+        self.assertEqual(1, self.reads(calls))
+        self.assertFalse([call for call in calls if call.startswith("sleep")])
+
+    def test_a_transient_error_is_retried(self):
+        fetch, needs_update, version, calls = self.previous_version("500,ok")
+
+        self.assertEqual(0, fetch.returncode, fetch.stderr)
+        self.assertEqual("v12.1.0.4\n", version)
+        self.assertEqual("false", needs_update)
+        self.assertEqual(2, self.reads(calls))
+        self.assertIn("sleep 10", calls)
+
+    def test_an_error_that_outlasts_the_retries_fails(self):
+        fetch, needs_update, version, calls = self.previous_version("500")
+
+        self.assertNotEqual(0, fetch.returncode)
+        self.assertIsNone(needs_update)
+        self.assertEqual(3, self.reads(calls))
+        self.assertEqual(["sleep 10", "sleep 10"], [call for call in calls if call.startswith("sleep")])
+
+    def test_a_failed_lookup_fails_rather_than_starting_a_build(self):
+        """The compare step reads a missing file as a first run, which pays for a full build.
+
+        Only gh's own "(HTTP 404)" form means the file is missing; a message that merely
+        mentions 404 or Not Found is some other failure.
+        """
+        for file_mode, repo_mode in (("500", "ok"), ("404", "404"), ("404", "500"),
+                                     ("bare404", "ok"), ("notfound", "ok")):
+            with self.subTest(file=file_mode, repo=repo_mode):
+                fetch, needs_update, version, calls = self.previous_version(file_mode, repo_mode)
+                self.assertNotEqual(0, fetch.returncode)
+                self.assertIsNone(needs_update)
+                self.assertIsNone(version)
+
+    def test_the_token_reaches_gh_through_the_environment(self):
+        previous = step(self.check, "Get previous version")
+
+        self.assertIn("GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}", previous.split("run: |", 1)[0])
+        self.assertNotIn("${{", run_block(previous))
+        self.assertNotIn("|| true", previous)
+
+    def test_nsrt_downloads_its_default_branch_without_an_api_lookup(self):
+        download = step(job(self.updater, "check-nsrt-vocabulary"), "Download the NSRT default branch")
+
+        self.assertIn("curl -sfL https://github.com/Reloe/NorthernSkyRaidTools/archive/HEAD.tar.gz", download)
+        self.assertIn("| tar -xz -C nsrt-src --strip-components=1", download)
+        commands = re.sub(r"(?m)^\s*#.*\n", "", run_block(download))
+        self.assertNotIn("gh api", commands)
+        self.assertNotRegex(commands, r"releases|refs/tags|/tarball/|\$\{\{")
+
+    def test_no_debug_listing_is_left_in_the_updater(self):
+        self.assertNotRegex(self.updater, r"(?m)^\s*ls\b")
 
 
 if __name__ == "__main__":

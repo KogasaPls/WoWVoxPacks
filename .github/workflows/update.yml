@@ -62,13 +62,32 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh api repos/BigWigsMods/BigWigs_Voice/releases/latest --jq .tag_name > version.txt
       - name: Get previous version
+        # Only a missing file means no previous version, which the compare step builds for.
+        # Any other error fails here, or it would read as an upstream change and start a build.
+        # This job has no continue-on-error, so a transient error is retried first.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -sf -L \
-            -H "Accept: application/vnd.github.raw+json" \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${{ github.repository }}/contents/bigwigs-voice-version.txt" \
-            -o previous-version.txt || true
+          for attempt in 1 2 3; do
+            if gh api -H "Accept: application/vnd.github.raw+json" \
+                "repos/$GITHUB_REPOSITORY/contents/bigwigs-voice-version.txt" \
+                > previous-version.txt 2> previous-version.err; then
+              exit 0
+            fi
+            cat previous-version.err >&2
+            # gh writes the error body to stdout, so the file holds JSON rather than a version.
+            rm -f previous-version.txt
+            if grep -q '(HTTP 404)' previous-version.err; then
+              # A token that cannot see the repository gets 404 too, so check it can.
+              gh api "repos/$GITHUB_REPOSITORY" --silent
+              echo "bigwigs-voice-version.txt does not exist yet"
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 10
+            fi
+          done
+          exit 1
       - name: Compare versions
         id: compare-versions
         # The version file is the only thing standing between upstream and a rebuild, so
@@ -105,11 +124,9 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
-      issues: write
     outputs:
       needs_update: ${{ steps.compare-vocabulary.outputs.needs_update }}
-      added: ${{ steps.compare-vocabulary.outputs.added }}
-      removed: ${{ steps.compare-vocabulary.outputs.removed }}
+      ok: ${{ steps.passed.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -120,18 +137,14 @@ jobs:
             !/output-forever/
           sparse-checkout-cone-mode: false
       - name: Download the NSRT default branch
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # The default branch, not releases/latest. NSRT tags rarely relative to how often
           # it adds callouts: release 12.0.114 sat 21 callouts behind main, so tracking
           # releases meant the vocabulary was reliably stale. The branch is also the layout
           # the extract step already had to cope with (nested under NorthernSkyRaidTools/,
-          # where a release tarball is flat).
-          branch=$(gh api repos/Reloe/NorthernSkyRaidTools --jq .default_branch)
-          echo "NSRT default branch: ${branch}"
+          # where a release tarball is flat). archive/HEAD serves the default branch.
           mkdir -p nsrt-src
-          curl -sfL "https://github.com/Reloe/NorthernSkyRaidTools/archive/refs/heads/${branch}.tar.gz" \
+          curl -sfL https://github.com/Reloe/NorthernSkyRaidTools/archive/HEAD.tar.gz \
             | tar -xz -C nsrt-src --strip-components=1
       - name: Extract the callout vocabulary
         id: extract
@@ -199,37 +212,27 @@ jobs:
             --composed nsrt-composed-sites.txt
       - name: Compare against the tracked vocabulary
         id: compare-vocabulary
-        # comm collates with the ambient locale, so it has to agree with the C ordering the
-        # files were sorted in. Under en_US it does not: "Rune" and "RunOut" sort in
-        # opposite orders, and the branch vocabulary contains both, which had comm reporting
-        # Rune as simultaneously added and removed.
-        env:
-          LC_ALL: C
+        # The PR names the callouts from what the build renders, so this only decides whether
+        # to build.
         run: |
           # Compared per file, not as a union: a string upstream records moves from the
           # alert file to the sounds file, which a union comparison reads as no change.
           needs_update=false
           for name in nsrt-vocabulary nsrt-alert-vocabulary; do
-            cmp -s <(grep -v '^#' "${name}.txt" | sort) <(grep -v '^#' "${name}.new" | sort) \
-              || needs_update=true
+            grep -v '^#' "${name}.txt" | sort > "${name}.tracked"
+            grep -v '^#' "${name}.new" | sort > "${name}.generated"
+            if ! cmp -s "${name}.tracked" "${name}.generated"; then
+              needs_update=true
+              # diff prefixes every name, so none can start a workflow command.
+              echo "${name}.txt changes (< removed, > added):"
+              diff "${name}.tracked" "${name}.generated" || true
+            fi
           done
+          echo "needs_update=${needs_update}" >> "$GITHUB_OUTPUT"
           if [ "${needs_update}" = "false" ]; then
             echo "Vocabulary unchanged"
-            echo "needs_update=false" >> "$GITHUB_OUTPUT"
           else
-            cat nsrt-vocabulary.txt nsrt-alert-vocabulary.txt | grep -v '^#' | sort > old.txt
-            cat nsrt-vocabulary.new nsrt-alert-vocabulary.new | grep -v '^#' | sort > new.txt
-            echo "needs_update=true" >> "$GITHUB_OUTPUT"
-            # The lines are upstream file names, so a fixed delimiter could be ended early by one.
-            delimiter="VOCAB_${RANDOM}${RANDOM}${RANDOM}"
-            {
-              echo "added<<${delimiter}"
-              comm -13 old.txt new.txt
-              echo "${delimiter}"
-              echo "removed<<${delimiter}"
-              comm -23 old.txt new.txt
-              echo "${delimiter}"
-            } >> "$GITHUB_OUTPUT"
+            echo "Vocabulary changed"
           fi
       - name: Upload the new vocabulary
         if: steps.compare-vocabulary.outputs.needs_update == 'true'
@@ -239,36 +242,10 @@ jobs:
           path: |
             nsrt-vocabulary.new
             nsrt-alert-vocabulary.new
-      - name: File an issue when this check fails
-        # continue-on-error keeps the run green when this job breaks, so an issue is the
-        # failure's only visible trace. GH_REPO is set because a checkout failure lands here
-        # too, leaving gh without a local repository to infer it from.
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          title="The NSRT vocabulary check is failing"
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          number=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq '[.[] | select(.title == env.TITLE)][0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Still failing: $run_url"
-          else
-            gh issue create --title "$title" --body "$run_url"
-          fi
-      - name: Close the issue once this check passes again
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TITLE: The NSRT vocabulary check is failing
-        run: |
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          for number in $(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
-              --jq '.[] | select(.title == env.TITLE) | .number'); do
-            gh issue close "$number" --comment "Passing again: $run_url"
-          done
+      - name: Mark this check as passed
+        # Last, so a failure anywhere above leaves ok unset for report-check-failures.
+        id: passed
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
   check-live-build:
     runs-on: ubuntu-latest
     # The packs declare only the live interface, so a patch day needs a rebuild even when
@@ -276,11 +253,11 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
-      issues: write
     outputs:
       build: ${{ steps.follow.outputs.build }}
       game_version: ${{ steps.follow.outputs.game_version }}
       needs_update: ${{ steps.follow.outputs.needs_update }}
+      ok: ${{ steps.passed.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -321,44 +298,21 @@ jobs:
             echo "The declared interfaces cover the live build"
             echo "needs_update=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: File an issue when this check fails
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          title="The live build check is failing"
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          number=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq '[.[] | select(.title == env.TITLE)][0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Still failing: $run_url"
-          else
-            gh issue create --title "$title" --body "$run_url"
-          fi
-      - name: Close the issue once this check passes again
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TITLE: The live build check is failing
-        run: |
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          for number in $(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
-              --jq '.[] | select(.title == env.TITLE) | .number'); do
-            gh issue close "$number" --comment "Passing again: $run_url"
-          done
+      - name: Mark this check as passed
+        # Last, so a failure anywhere above leaves ok unset for report-check-failures.
+        id: passed
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
   check-forever-live-build:
     runs-on: ubuntu-latest
     # Kept apart from check-live-build so a Forever outage never holds back a retail bump.
     continue-on-error: true
     permissions:
       contents: read
-      issues: write
     outputs:
       forever_build: ${{ steps.follow.outputs.forever_build }}
       forever_game_version: ${{ steps.follow.outputs.forever_game_version }}
       needs_update: ${{ steps.follow.outputs.needs_update }}
+      ok: ${{ steps.passed.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -397,33 +351,61 @@ jobs:
             echo "The declared Forever interface covers the live build"
             echo "needs_update=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: File an issue when this check fails
-        if: failure()
+      - name: Mark this check as passed
+        # Last, so a failure anywhere above leaves ok unset for report-check-failures.
+        id: passed
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+  report-check-failures:
+    needs: [ check-nsrt-vocabulary, check-live-build, check-forever-live-build ]
+    # The checks carry continue-on-error, so a failure leaves the run green and an issue is
+    # its only visible trace. That also makes a check's result no failure signal, so this
+    # reads ok, which only each check's last step sets. Nothing needs this job, so it never
+    # holds back a build.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: File, update or close each check's failure issue
+        # GH_REPO, because there is no checkout to infer the repository from.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NSRT_RESULT: ${{ needs.check-nsrt-vocabulary.result }}
+          NSRT_OK: ${{ needs.check-nsrt-vocabulary.outputs.ok }}
+          LIVE_RESULT: ${{ needs.check-live-build.result }}
+          LIVE_OK: ${{ needs.check-live-build.outputs.ok }}
+          FOREVER_RESULT: ${{ needs.check-forever-live-build.result }}
+          FOREVER_OK: ${{ needs.check-forever-live-build.outputs.ok }}
         run: |
-          title="The Forever live build check is failing"
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          number=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq '[.[] | select(.title == env.TITLE)][0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Still failing: $run_url"
-          else
-            gh issue create --title "$title" --body "$run_url"
-          fi
-      - name: Close the issue once this check passes again
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TITLE: The Forever live build check is failing
-        run: |
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          for number in $(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
-              --jq '.[] | select(.title == env.TITLE) | .number'); do
-            gh issue close "$number" --comment "Passing again: $run_url"
-          done
+          # Explicit returns, because a function called from an || list runs without -e.
+          report() {
+            local result=$1 ok=$2 title=$3 numbers number status=0
+            # A skipped check ran nothing, so it can neither file nor close.
+            if [ "$result" = "skipped" ]; then
+              echo "${title}: skipped"
+              return 0
+            fi
+            numbers=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" \
+              --json number,title --jq '.[] | select(.title == env.TITLE) | .number') || return 1
+            if [ "$ok" = "true" ]; then
+              # Every duplicate gets its try, even after one fails to close.
+              for number in $numbers; do
+                gh issue close "$number" --comment "Passing again: $RUN_URL" || status=1
+              done
+              return "$status"
+            elif [ -n "$numbers" ]; then
+              gh issue comment "${numbers%%$'\n'*}" --body "Still failing: $RUN_URL" || return 1
+            else
+              gh issue create --title "$title" --body "$RUN_URL" || return 1
+            fi
+          }
+          failed=0
+          report "$NSRT_RESULT" "$NSRT_OK" "The NSRT vocabulary check is failing" || failed=1
+          report "$LIVE_RESULT" "$LIVE_OK" "The live build check is failing" || failed=1
+          report "$FOREVER_RESULT" "$FOREVER_OK" "The Forever live build check is failing" || failed=1
+          exit "$failed"
   create-pull-request:
     needs: [ check-earlier-build, check-bigwigs-voice-version, check-nsrt-vocabulary, check-live-build, check-forever-live-build ]
     # The NSRT and live build jobs carry continue-on-error, so their upstreams may be
@@ -449,9 +431,6 @@ jobs:
         with:
           filter: blob:none
           fetch-depth: 0
-      - name: List files in the repository
-        run: |
-          ls ${{ github.workspace }}
       - name: Read new version
         id: read-version
         run: |
@@ -535,14 +514,14 @@ jobs:
           python3 scripts/rendered_output.py collect --into "$RUNNER_TEMP/rendered-output"
       - name: Describe the rendered addon changes
         id: update-description
+        # Sets subject, and the added and removed callouts the rendered Core.lua registers.
         env:
           BIGWIGS_VERSION: ${{ needs.check-bigwigs-voice-version.outputs.bigwigs_version }}
           GAME_VERSION: ${{ needs.check-live-build.outputs.game_version }}
           FOREVER_VERSION: ${{ needs.check-forever-live-build.outputs.forever_game_version }}
         run: |
-          subject=$(python3 scripts/update_commit.py --bigwigs-version "$BIGWIGS_VERSION" --game-version "$GAME_VERSION" \
-            --forever-version "$FOREVER_VERSION")
-          echo "subject=$subject" >> "$GITHUB_OUTPUT"
+          python3 scripts/update_commit.py --bigwigs-version "$BIGWIGS_VERSION" --game-version "$GAME_VERSION" \
+            --forever-version "$FOREVER_VERSION" --output "$GITHUB_OUTPUT"
       - name: Create a pull request
         uses: peter-evans/create-pull-request@v8
         id: create-pull-request
@@ -559,12 +538,12 @@ jobs:
 
             New callouts:
             ```
-            ${{ needs.check-nsrt-vocabulary.outputs.added }}
+            ${{ steps.update-description.outputs.added }}
             ```
 
             Removed callouts:
             ```
-            ${{ needs.check-nsrt-vocabulary.outputs.removed }}
+            ${{ steps.update-description.outputs.removed }}
             ```
           branch: ci/update-${{ needs.check-bigwigs-voice-version.outputs.bigwigs_version }}-${{ github.run_id }}
           delete-branch: true

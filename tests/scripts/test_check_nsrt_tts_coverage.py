@@ -66,8 +66,33 @@ SETTING_COPIES = '''
     }, true)
 '''
 
+INLINE_ALERTS = '''
+    self:AddEncounterAlert({group = "G", internalID = "Inline", text = "Inline Text", encID = encID, TTS = true, dur = 6,
+        phaseTimers = {[16] = {[1] = {1.0, 2.0}}},
+        isConditional = {text = "Phase Label"},
+    })
+    self:AddEncounterAlert({internalID = "InlineLoc", text = "Bait End", TTS = self:EncounterAlertLoc("Move"), dur = 2})
+    self:AddEncounterAlert({internalID = "InlineSilent", text = "Transition Puzzle", TTS = false, dur = 6})
+    self:AddEncounterAlert({internalID = "InlineSpecial", text = "Oracle Left", TTS = false, isSpecialDisplay = true})
+'''
+
+BOOLEAN_TTS = '''
+    local function ShowDirection(alert, isRight, speakAfter)
+        local text = self:Loc(isRight and "Right" or "Left")
+        local reminder = CopyTable(alert)
+        reminder.text = text
+        reminder.TTS = not speakAfter and alert.DirectionTTS ~= false
+        if speakAfter then reminder.countdown = false end
+        if speakAfter then
+            self:PlayReminderSound({TTS = text})
+        end
+    end
+'''
+
 DIRECT_CALLS = '''
 function NSAPI:TTS(sound, voice) -- NSAPI:TTS("Bait Frontal")
+end
+function NSI:PlayReminderSound(info, default)
 end
 local function ready()
     NSAPI:TTS("Soulstone")
@@ -83,6 +108,10 @@ def write_source(directory, alerts=ALERTS, direct=DIRECT_CALLS):
     alerts_dir.mkdir(parents=True)
     (alerts_dir / "Boss.lua").write_text(alerts, encoding="utf-8")
     (root / "NorthernSkyRaidTools" / "Functions.lua").write_text(direct, encoding="utf-8")
+    locales = root / "NorthernSkyRaidTools" / "Locales"
+    locales.mkdir()
+    (locales / "enUS.lua").write_text(
+        'L["Right"] = "Right"\nL["Left"] = true\nL["TOPLEFT"] = "Top Left"\n', encoding="utf-8")
     return root
 
 
@@ -235,6 +264,357 @@ class CollectSpokenTests(unittest.TestCase):
         with self.assertRaises(checker.UpstreamShapeError):
             self.collect(alerts="-- nothing here\n")
 
+    def test_an_inline_alert_table_is_read(self):
+        """Season 3 passes its alert tables straight to AddEncounterAlert."""
+        spoken, _ = self.collect(alerts=ALERTS + INLINE_ALERTS)
+        self.assertEqual(1, spoken["Inline Text"])
+        self.assertEqual(1, spoken["Move"])
+        self.assertNotIn("Bait End", spoken)
+        self.assertNotIn("Transition Puzzle", spoken)
+        self.assertNotIn("Oracle Left", spoken)
+        self.assertNotIn("Phase Label", spoken)
+
+    def test_an_inline_alert_without_tts_refuses_to_guess(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "declares no TTS field"):
+            self.collect(alerts=ALERTS + '\n    self:AddEncounterAlert({internalID = "Bare", text = "Bare"})\n')
+
+    def test_an_appended_localised_tts_refuses_to_guess(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "localised TTS"):
+            self.collect(alerts=ALERTS + '\n    self:AddEncounterAlert({internalID = "Go", text = "Go", '
+                         'TTS = self:EncounterAlertLoc("Go to ")..spot, dur = 2})\n')
+
+    def test_a_copied_setting_reads_an_inline_alert(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "declared true"):
+            self.collect(alerts=ALERTS + INLINE_ALERTS + '''
+                local inlineAlert = diffData and diffData.Inline
+                local info = self:CreateReminder({
+                    text = "Inline now",
+                    TTS = inlineAlert.TTS,
+                }, true)
+            ''')
+
+    def test_a_boolean_tts_speaks_the_text_it_was_given(self):
+        """Kethrezar's slam direction sets TTS to a condition, so the reminder speaks its text."""
+        spoken, _ = self.collect(alerts=ALERTS + BOOLEAN_TTS.replace("self:PlayReminderSound({TTS = text})", ""))
+        self.assertEqual(1, spoken["Right"])
+        self.assertEqual(1, spoken["Left"])
+
+    def test_a_tts_that_is_not_a_bare_condition_is_not_a_boolean(self):
+        for expression in ("enabled ~= false and alert.Callout",
+                           "Callouts[isRight == true]",
+                           "GetCallout(index > 2)"):
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "holding no string"):
+                self.collect(alerts=ALERTS + f"\n    reminder.TTS = {expression}\n")
+
+    def test_a_boolean_tts_on_a_reminder_not_copied_from_an_alert_refuses(self):
+        built = BOOLEAN_TTS.replace("CopyTable(alert)", "{text = spellName}").replace(
+            "self:PlayReminderSound({TTS = text})", "")
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+            self.collect(alerts=ALERTS + built)
+
+    def test_a_statement_over_two_lines_refuses(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "more than one line"):
+            self.collect(alerts=ALERTS + "\n    reminder.TTS = alert.DirectionTTS ~= false\n        or alert.CustomCall\n")
+        split_local = BOOLEAN_TTS.replace(
+            'local text = self:Loc(isRight and "Right" or "Left")',
+            'local text = isRight and "Right"\n            or spellName').replace(
+            "self:PlayReminderSound({TTS = text})", "")
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+            self.collect(alerts=ALERTS + split_local)
+
+    def test_a_value_that_may_not_be_a_literal_refuses(self):
+        for value in ('isRight and "Right" or spellName', 'SpellNames[id] or "Spell"',
+                      '("Soak %s"):format(n)', 'format("Soak %s", n)'):
+            alerts = BOOLEAN_TTS.replace('self:Loc(isRight and "Right" or "Left")', value).replace(
+                "self:PlayReminderSound({TTS = text})", "")
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+                self.collect(alerts=ALERTS + alerts)
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "PlayReminderSound"):
+                self.collect(direct=DIRECT_CALLS + f"self:PlayReminderSound({{TTS = {value}}})\n")
+
+    def test_a_quote_in_another_string_hides_no_binding(self):
+        """A stray quote must not pair across lines and blank out a loop variable."""
+        loop = ("local note = 'say \"hi'\n"
+                "for _, alert in ipairs(list) do\n"
+                "    local info = self:CreateReminder({\n        text = \"Hidden Callout\",\n"
+                "        TTS = alert.TTS,\n    })\nend\n"
+                "local alert = diffData and diffData.TransitionSoaks\n")
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "holding no string"):
+            self.collect(alerts=ALERTS + SETTING_COPIES + loop)
+        long_string = BOOLEAN_TTS.replace(
+            "local function ShowDirection(alert, isRight, speakAfter)",
+            "local s = [[ print('he said \"hi') ]]\n    local function ShowDirection(alert, text, speakAfter)").replace(
+            "self:PlayReminderSound({TTS = text})", "")
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+            self.collect(alerts=ALERTS + long_string)
+
+    def test_a_parenthesis_in_a_string_hides_no_binding(self):
+        """Kethrezar's alert names carry parentheses ahead of their text fields."""
+        spoken, _ = self.collect(alerts=ALERTS + INLINE_ALERTS.replace(
+            'internalID = "Inline",', 'internalID = "Inline", name = "Domain (First Soak)",') + BOOLEAN_TTS)
+        self.assertGreaterEqual(spoken["Right"], 1)
+
+    def test_a_boolean_tts_refuses_a_text_it_cannot_read(self):
+        unreadable = (
+            BOOLEAN_TTS.replace("reminder.text = text", "reminder.text = SomeTable[index]"),
+            BOOLEAN_TTS.replace("reminder.text = text\n", ""),
+            BOOLEAN_TTS.replace("local text =", "local label =").replace(
+                "reminder.text = text", 'reminder.text = label\n        if late then reminder.text = "Other" end'),
+            BOOLEAN_TTS.replace("local text = self:Loc", "local text = prefix..self:Loc"),
+            BOOLEAN_TTS.replace("local function ShowDirection(alert, isRight, speakAfter)",
+                                "local function ShowDirection(alert, text, speakAfter)"),
+        )
+        for alerts in unreadable:
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+                self.collect(alerts=ALERTS + alerts.replace(
+                    "self:PlayReminderSound({TTS = text})", ""))
+
+    def test_a_tts_that_may_be_a_string_is_not_a_boolean(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "holding no string"):
+            self.collect(alerts=ALERTS + "\n    reminder.TTS = enabled ~= false or alert.TTS\n")
+
+    def test_a_reminder_sound_table_speaks_its_tts(self):
+        spoken, _ = self.collect(
+            alerts=ALERTS + BOOLEAN_TTS,
+            direct=DIRECT_CALLS + 'self:PlayReminderSound({TTS = "Spread"})\nself:PlayReminderSound(info)\n')
+        self.assertEqual(1, spoken["Spread"])
+        bare, _ = self.collect(alerts=ALERTS + BOOLEAN_TTS.replace("reminder.TTS = not speakAfter and alert.DirectionTTS ~= false\n", ""))
+        self.assertEqual(1, bare["Right"])
+
+    def test_a_boolean_tts_reads_only_its_own_function(self):
+        """Another function's reminder text says nothing about this reminder's."""
+        other = '''
+    local function ShowSoak(alert)
+        local reminder = CopyTable(alert)
+        reminder.text = "Soak"
+        self:CreateReminder(reminder)
+    end
+'''
+        for this in (
+                BOOLEAN_TTS.replace("CopyTable(alert)", "CopyTable(base)").replace(
+                    "        reminder.text = text\n", ""),
+                BOOLEAN_TTS.replace("local reminder = CopyTable(alert)",
+                                    "local base, reminder = alert, {text = spellName}").replace(
+                    "        reminder.text = text\n", ""),
+                BOOLEAN_TTS.replace("reminder.text = text", "reminder.text, reminder.dur = spellName, 3"),
+                BOOLEAN_TTS.replace("reminder.text = text", "if late then\n            reminder.text = text\n        end"),
+                BOOLEAN_TTS.replace("reminder.text = text", "reminder.text = isRight and \"Right\"\n            or spellName"),
+                BOOLEAN_TTS.replace("local reminder = CopyTable(alert)\n", ""),
+                BOOLEAN_TTS.replace("local function ShowDirection(alert, isRight, speakAfter)",
+                                    "local function ShowDirection(reminder, isRight, speakAfter)").replace(
+                    "        local reminder = CopyTable(alert)\n", "")):
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+                self.collect(alerts=ALERTS + other + this.replace("self:PlayReminderSound({TTS = text})", ""))
+
+    def test_a_boolean_tts_refuses_a_reminder_touched_after_its_text(self):
+        """Each of these leaves a readable `reminder.text = text` that a looser scan would trust."""
+        for after in ("if late then reminder = other end",
+                      "reminder.text, reminder.dur = spellName, 3",
+                      "local other, reminder = 1, {text = spellName}"):
+            alerts = BOOLEAN_TTS.replace("reminder.text = text", "reminder.text = text\n        " + after)
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+                self.collect(alerts=ALERTS + alerts.replace("self:PlayReminderSound({TTS = text})", ""))
+
+    def test_code_inside_a_long_string_is_not_read(self):
+        spoken, _ = self.collect(alerts=ALERTS + '''
+            local usage = [[
+                self:AddEncounterAlert({internalID = "Doc", text = "In Docs", TTS = true})
+            ]]
+        ''')
+        self.assertNotIn("In Docs", spoken)
+
+    def test_a_helper_table_with_a_variable_internal_id_is_read(self):
+        """One edit to Gemellus Prime's helper call must not lose Pushback again."""
+        spoken, _ = self.collect(alerts=ALERTS + '''
+            AddTimelineAlert(self, {
+                group = "G", internalID = pulse.id,
+                text = "Push in: %p", TTS = self:EncounterAlertLoc("Pushback"), dur = 2,
+            })
+        ''')
+        self.assertIn("Pushback", spoken)
+
+    def test_a_copy_closed_before_the_tts_does_not_answer_for_it(self):
+        """The TTS here sets the file-level reminder, whose text is a spell name."""
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+            self.collect(alerts=ALERTS + '''
+local reminder = {text = GetSpellName(1)}
+local function ShowSpell(alert)
+    if fresh then
+        local reminder = CopyTable(alert)
+        reminder.text = "Soak"
+    end
+    reminder.TTS = enabled ~= false
+end
+''')
+
+    def test_an_unrelated_local_of_the_same_name_does_not_matter(self):
+        elsewhere = '''
+    local function Describe(name)
+        local text = string.format("%s!", name)
+        return text
+    end
+'''
+        spoken, _ = self.collect(alerts=ALERTS + elsewhere + BOOLEAN_TTS.replace(
+            "self:PlayReminderSound({TTS = text})", ""))
+        self.assertEqual(1, spoken["Right"])
+
+    def test_a_comment_inside_a_long_string_is_text(self):
+        spoken, _ = self.collect(alerts=ALERTS + '''
+            local data = {internalID = "Code", text = "", TTS = false, func = [[return x -- boss2 only]]}
+            self:AddEncounterAlert(data)
+            self:AddEncounterAlert({internalID = "Next", text = "Next Call", TTS = true})
+        ''')
+        self.assertEqual(1, spoken["Next Call"])
+
+    def test_a_block_comment_is_not_code(self):
+        spoken, _ = self.collect(alerts=ALERTS + '''
+            --[[
+            self:AddEncounterAlert({internalID = "Old", text = "Retired Call", TTS = true})
+            ]]
+        ''')
+        self.assertNotIn("Retired Call", spoken)
+
+    def test_loc_without_an_enus_locale_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = write_source(directory, alerts=ALERTS + BOOLEAN_TTS.replace(
+                "self:PlayReminderSound({TTS = text})", ""))
+            (root / "NorthernSkyRaidTools" / "Locales" / "enUS.lua").unlink()
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+                checker.collect_spoken(root)
+
+    def test_the_add_encounter_alert_definition_is_not_a_call(self):
+        spoken, _ = self.collect(alerts=ALERTS + "\nfunction NSI:AddEncounterAlert(alertData)\nend\n")
+        self.assertEqual(1, spoken["Taunt"])
+
+    def test_a_nested_local_does_not_answer_for_the_text(self):
+        """The write reads the outer text; a local in a closed block is not it."""
+        for outer in ("local text = GetSpellName(1)\n", "local function Outer(spellName)\n    local text = spellName\n"):
+            alerts = outer + '''
+local function Show(alert)
+    if alert.quiet then
+        local text = "Quiet"
+    end
+    local reminder = CopyTable(alert)
+    reminder.text = text
+    reminder.TTS = not quiet
+end
+'''
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+                self.collect(alerts=ALERTS + alerts)
+
+    def test_the_text_local_needs_one_readable_binding_ahead_of_the_write(self):
+        binding = '        local text = self:Loc(isRight and "Right" or "Left")\n'
+        write = "        reminder.text = text\n"
+        self.assertIn(binding, BOOLEAN_TTS)
+        for alerts in (
+                BOOLEAN_TTS.replace(binding, "").replace(write, write + binding),
+                BOOLEAN_TTS.replace(binding, binding + '        local text = "Other"\n'),
+                BOOLEAN_TTS.replace(binding, binding + '        if late then text = "Late" end\n')):
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+                self.collect(alerts=ALERTS + alerts.replace("self:PlayReminderSound({TTS = text})", ""))
+
+    def test_a_dash_pair_in_a_single_quoted_string_is_not_a_comment(self):
+        stripped = checker.strip_lua_comments("local sep = '--' NSAPI:TTS(\"Kept\")\n")
+        self.assertIn('NSAPI:TTS("Kept")', stripped)
+
+    def test_a_block_comment_keeps_its_line_breaks(self):
+        text = "a = 1\n--[[ one\ntwo\n]] b = 2\nc = 3\n"
+        stripped = checker.strip_lua_comments(text)
+        self.assertEqual(text.count("\n"), stripped.count("\n"))
+        self.assertEqual("c = 3", stripped.splitlines()[4])
+
+    def test_a_trailing_operator_continues_the_statement(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "more than one line"):
+            self.collect(alerts=ALERTS + "\n    reminder.TTS = alert.DirectionTTS ~= false and\n        alert.CustomCall\n")
+
+    def test_loc_speaks_the_enus_entry(self):
+        """NSI:Loc("TOPLEFT") is "Top Left" on enUS; only NSRT's own localisers are read."""
+        spoken, _ = self.collect(direct=DIRECT_CALLS + 'self:PlayReminderSound({TTS = self:Loc("TOPLEFT")})\n')
+        self.assertEqual(1, spoken["Top Left"])
+        self.assertNotIn("TOPLEFT", spoken)
+        for call in ('GetCallout("X")', 'Items.EquippedForEquipLoc("INVTYPE_HEAD")'):
+            with self.assertRaisesRegex(checker.UpstreamShapeError, "PlayReminderSound"):
+                self.collect(direct=DIRECT_CALLS + f"self:PlayReminderSound({{TTS = {call}}})\n")
+
+    def test_every_reminder_sound_spelling_is_read(self):
+        for call in ('self:PlayReminderSound{TTS = "Spaced"}', 'self:PlayReminderSound ({TTS = "Spaced"})'):
+            spoken, _ = self.collect(direct=DIRECT_CALLS + call + "\n")
+            self.assertEqual(1, spoken["Spaced"])
+
+    def test_a_reminder_sound_default_does_not_hide_the_table(self):
+        """A falsy default leaves PlayReminderSound speaking the table's TTS."""
+        spoken, _ = self.collect(
+            direct=DIRECT_CALLS + 'self:PlayReminderSound({TTS = "Table Call"}, loud and "Loud Call")\n')
+        self.assertEqual(1, spoken["Table Call"])
+        self.assertEqual(1, spoken["Loud Call"])
+
+    def test_an_alert_table_is_read_whatever_its_internal_id(self):
+        spoken, _ = self.collect(alerts=ALERTS + '''
+            for _, id in ipairs({"A", "B"}) do
+                self:AddEncounterAlert({internalID = id, text = "Orb Soak", TTS = true})
+            end
+        ''')
+        self.assertEqual(1, spoken["Orb Soak"])
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "did not read"):
+            self.collect(alerts=ALERTS + "\n    self:AddEncounterAlert(alertData)\n")
+
+    def test_a_long_string_bracket_inside_a_quote_opens_nothing(self):
+        spoken, _ = self.collect(alerts=ALERTS + '''
+            local open = "[["
+            self:AddEncounterAlert({internalID = "Hidden", text = "Hidden Inline", TTS = true})
+            local close = "]]"
+        ''')
+        self.assertEqual(1, spoken["Hidden Inline"])
+
+    def test_a_long_string_over_several_lines_is_not_code(self):
+        long_string = BOOLEAN_TTS.replace(
+            "local function ShowDirection(alert, isRight, speakAfter)",
+            "local s = [[\n    print('he said \"hi')\n    ]]\n    local function ShowDirection(alert, text, speakAfter)").replace(
+            "self:PlayReminderSound({TTS = text})", "")
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "own text"):
+            self.collect(alerts=ALERTS + long_string)
+
+    def test_a_reminder_sound_default_is_spoken(self):
+        """PlayReminderSound(info, default) plays and speaks the default instead of the table."""
+        spoken, _ = self.collect(direct=DIRECT_CALLS + 'self:PlayReminderSound(info, "Spread Out")\n')
+        self.assertEqual(1, spoken["Spread Out"])
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "PlayReminderSound"):
+            self.collect(direct=DIRECT_CALLS + "self:PlayReminderSound(info, spellName)\n")
+
+    def test_a_helper_passing_an_alert_table_on_is_read(self):
+        """Gemellus Prime hands its tables to a local helper that registers them."""
+        spoken, _ = self.collect(alerts=ALERTS + '''
+            AddTimelineAlert(self, {
+                group = "G", internalID = "Pulse"..pulse.suffix, name = "Pulse (Inner)",
+                text = "Push in: %p", TTS = self:EncounterAlertLoc("Pushback"), dur = 2,
+            })
+        ''')
+        self.assertEqual(1, spoken["Pushback"])
+
+    def test_a_one_off_reminder_is_not_an_alert(self):
+        alerts = ALERTS + '''
+            local info = self:CreateReminder({
+                internalID = "WrongTarget", text = "Never Offered", TTS = false,
+            })
+        '''
+        self.assertNotIn("Never Offered", checker.optional_texts(alerts))
+
+    def test_an_inline_alert_is_read_only_to_its_closing_brace(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "declares no TTS field"):
+            self.collect(alerts=ALERTS + '''
+                self:AddEncounterAlert({internalID = "Bare", text = "Bare"})
+                local other = {TTS = "Elsewhere"}
+                self:AddEncounterAlert({internalID = "Next", text = "Next", TTS = false})
+            ''')
+
+    def test_an_alert_speaking_a_placeholder_text_refuses(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "placeholder"):
+            self.collect(alerts=ALERTS + '\n    self:AddEncounterAlert({internalID = "P", text = "Push in: %p", TTS = true})\n')
+
+    def test_a_reminder_sound_table_refuses_a_tts_it_cannot_read(self):
+        with self.assertRaisesRegex(checker.UpstreamShapeError, "PlayReminderSound"):
+            self.collect(direct=DIRECT_CALLS + "self:PlayReminderSound({TTS = unknown})\n")
+
 
 
 FULL_VOCABULARY = (
@@ -261,12 +641,22 @@ class OptionalTextTests(unittest.TestCase):
         spoken, _ = checker.spoken_in_alerts(alerts, "Boss.lua")
         self.assertEqual({"Bait Orbs": 1}, dict(spoken))
 
-    def test_a_special_display_or_locked_alert_offers_nothing(self):
+    def test_a_special_display_offers_its_text_but_a_locked_alert_does_not(self):
+        """The editor locks sound only for NoEdit; Vixilath's special display reminds from the alert."""
         alerts = ('local data = {internalID = "A", text = "Wrong Target", TTS = false, '
                   'isSpecialDisplay = true}\nself:AddEncounterAlert(data)\n'
                   'local data = {internalID = "B", text = "Auto Release", TTS = false, '
                   'NoEdit = true}\nself:AddEncounterAlert(data)\n')
+        self.assertEqual({"Wrong Target": 1}, dict(self.optional(alerts)))
+
+    def test_a_display_placeholder_is_not_offered(self):
+        alerts = 'Add(self, {internalID = "Pulse", text = "Push in: %p", TTS = "Pushback"})\n'
         self.assertEqual({}, dict(self.optional(alerts)))
+
+    def test_an_inline_alert_offers_its_text(self):
+        optional = self.optional(INLINE_ALERTS)
+        self.assertEqual(
+            {"Inline Text": 1, "Bait End": 1, "Transition Puzzle": 1, "Oracle Left": 1}, dict(optional))
 
     def test_a_concatenated_text_is_not_offered_as_its_prefix(self):
         alerts = ('local data = {internalID = "Soak", text = "Soak {rt"..i.."}", '

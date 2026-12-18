@@ -1,12 +1,11 @@
-# Runtime-composed and special-display strings for Northern Sky Raid Tools, by hand.
+# Runtime-composed strings for Northern Sky Raid Tools, by hand.
 # scripts/check_nsrt_tts_coverage.py names the sites ("Rebuff " .. <runtime>); list here every
 # string a site can produce, then regenerate nsrt-composed-sites.txt so the update workflow
 # stops failing on the changed site. Literal alert strings are generated into
 # nsrt-alert-vocabulary.txt by .github/workflows/update.yml and do not belong in this file.
-# Opt-in alert texts are generated too; list only special displays and composed strings.
+# Opt-in alert texts, special displays included, are generated too; list only composed strings.
 # Raid-note phrases live in nsrt-note-vocabulary.txt.
 < Left + Dodge
-Drop-Pool
 Rebuff Arcane Intellect
 Rebuff Battle Shout
 Rebuff Blessing of the Bronze

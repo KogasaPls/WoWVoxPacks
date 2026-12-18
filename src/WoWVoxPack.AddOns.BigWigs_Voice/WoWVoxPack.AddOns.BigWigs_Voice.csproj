@@ -10,7 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Remove="appsettings.json"/>
+    <InternalsVisibleTo Include="WoWVoxPack.UnitTests"/>
   </ItemGroup>
 
   <ItemGroup>
@@ -18,10 +18,6 @@
     <AdditionalFiles Include="BigWigsVoice_Sounds.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </AdditionalFiles>
-  </ItemGroup>
-
-  <ItemGroup>
-    <Folder Include="SoundFiles\"/>
   </ItemGroup>
 
 </Project>

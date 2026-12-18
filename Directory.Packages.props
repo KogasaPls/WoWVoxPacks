@@ -13,7 +13,6 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.*"/>
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.*"/>
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.*"/>
-    <PackageVersion Include="Octokit" Version="14.*"/>
     <!-- StyleCop's current releases are prereleases, as was our previous pin. -->
     <PackageVersion Include="StyleCop.Analyzers" Version="1.*-*"/>
     <PackageVersion Include="System.Threading.RateLimiting" Version="11.*"/>

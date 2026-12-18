@@ -144,12 +144,13 @@ public sealed class SoundFileManifest
     }
 
     /// <summary>
-    /// How much of a pack may disappear in one build. The spell list comes from an unauthenticated
-    /// listing of an upstream directory, and a rename there yields no entries and no error, which
-    /// would otherwise delete a whole voice pack and commit it. Half, because that is the same line
-    /// the update workflow draws on a vocabulary that suddenly shrank, and a builder that refuses
-    /// earlier than the workflow does would fail the sync it is supposed to be protecting. Small
-    /// packs get a flat allowance so that retiring a handful of callouts still works.
+    /// How much of a pack may disappear in one build. The spell list comes from an archive of
+    /// upstream's default branch, and a renamed or moved file there yields fewer entries and no
+    /// error, which would otherwise delete a whole voice pack and commit it. Half, because that is
+    /// the same line the update workflow draws on a vocabulary that suddenly shrank, and a builder
+    /// that refuses earlier than the workflow does would fail the sync it is supposed to be
+    /// protecting. Small packs get a flat allowance so that retiring a handful of callouts still
+    /// works.
     /// </summary>
     /// <remarks>
     /// Rounded up, because the workflow refuses a vocabulary that fell <em>below</em> half and so

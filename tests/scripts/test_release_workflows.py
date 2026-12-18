@@ -809,24 +809,143 @@ class HardeningTests(unittest.TestCase):
         self.assertIn('elif [ "${listed}" -ne 0 ]; then\n              exit "${listed}"', follow)
         self.assertLess(follow.index("listed=$?"), follow.index('echo "game_version=${game_version}"'))
 
-    def test_check_failure_issues_close_when_the_check_recovers(self):
-        updater = self.read("update.yml")
-        for name, title in (("check-nsrt-vocabulary", "The NSRT vocabulary check is failing"),
-                            ("check-live-build", "The live build check is failing"),
-                            ("check-forever-live-build", "The Forever live build check is failing")):
-            close = step(job(updater, name), "Close the issue once this check passes again")
-            self.assertIn("if: success()", close, name)
-            self.assertIn(f"TITLE: {title}", close, name)
-            self.assertIn("select(.title == env.TITLE)", close, name)
-            self.assertIn('gh issue close "$number"', close, name)
+    CHECKS = {
+        "check-nsrt-vocabulary": ("NSRT", "The NSRT vocabulary check is failing"),
+        "check-live-build": ("LIVE", "The live build check is failing"),
+        "check-forever-live-build": ("FOREVER", "The Forever live build check is failing"),
+    }
 
-    def test_check_failure_issues_are_found_by_exact_title(self):
+    def test_only_the_reporter_can_write_issues(self):
+        """The checks parse untrusted upstream content, so none of them may write issues."""
         updater = self.read("update.yml")
-        for name in ("check-nsrt-vocabulary", "check-live-build", "check-forever-live-build"):
-            file = step(job(updater, name), "File an issue when this check fails")
-            self.assertIn('number=$(TITLE="$title" gh issue list', file, name)
-            self.assertIn("--json number,title", file, name)
-            self.assertIn("select(.title == env.TITLE)", file, name)
+        reporter = job(updater, "report-check-failures")
+        header = reporter.split("\n    steps:", 1)[0]
+
+        self.assertIn("    needs: [ check-nsrt-vocabulary, check-live-build, check-forever-live-build ]\n", header)
+        self.assertIn("    if: ${{ !cancelled() }}\n", header)
+        self.assertIn("    permissions:\n      issues: write\n    steps:", reporter)
+        self.assertNotIn("actions/checkout", reporter)
+        self.assertNotIn("continue-on-error:", reporter)
+        for name in self.CHECKS:
+            check = job(updater, name)
+            self.assertIn("    permissions:\n      contents: read\n    outputs:", check, name)
+            self.assertNotIn("gh issue", check, name)
+
+    def test_each_check_reports_ok_only_from_its_last_step(self):
+        """A check that stops early must leave ok unset; its result is no signal under continue-on-error."""
+        updater = self.read("update.yml")
+        for name, (prefix, _) in self.CHECKS.items():
+            check = job(updater, name)
+            self.assertIn("continue-on-error: true", check.split("\n    steps:", 1)[0], name)
+            self.assertIn("      ok: ${{ steps.passed.outputs.ok }}\n", check, name)
+            last = re.split(r"(?m)^      - ", check)[-1]
+            self.assertTrue(last.startswith("name: Mark this check as passed\n"), name)
+            self.assertIn("id: passed", last, name)
+            self.assertIn('run: echo "ok=true" >> "$GITHUB_OUTPUT"', last, name)
+            self.assertNotIn("if:", last, name)
+            env = step(job(updater, "report-check-failures"), "File, update or close each check's failure issue")
+            self.assertIn(f"{prefix}_OK: ${{{{ needs.{name}.outputs.ok }}}}", env, name)
+            self.assertIn(f"{prefix}_RESULT: ${{{{ needs.{name}.result }}}}", env, name)
+
+    def test_no_check_failure_holds_back_the_build(self):
+        """The reporter waits on the checks; the build must never wait on the reporter."""
+        updater = self.read("update.yml")
+        header = job(updater, "create-pull-request").split("\n    steps:", 1)[0]
+
+        self.assertNotIn("report-check-failures", header)
+        self.assertNotIn("needs.check-nsrt-vocabulary.result", header)
+        self.assertNotIn("needs.check-nsrt-vocabulary.outputs.ok", header)
+        for name in self.CHECKS:
+            self.assertIn(f" {name}", header.split("needs:", 1)[1].split("\n", 1)[0], name)
+
+    # Logs every call, lists the open issues in OPEN (JSON, title to numbers) for TITLE, and
+    # fails any call that mentions FAIL_TITLE or starts with FAIL_CALL.
+    FAKE_GH = textwrap.dedent("""\
+        echo "$*" >> "$LOG"
+        if { [ -n "$FAIL_TITLE" ] && [[ "$*" == *"$FAIL_TITLE"* ]]; } \\
+            || { [ -n "$FAIL_CALL" ] && [[ "$*" == "$FAIL_CALL"* ]]; }; then
+          echo 'gh: Server Error (HTTP 500)' >&2
+          exit 1
+        fi
+        if [ "$1 $2" = "issue list" ]; then
+          python3 -c 'import json, os; [print(n) for n in json.loads(os.environ["OPEN"]).get(os.environ["TITLE"], [])]'
+        fi
+        """)
+
+    def report(self, open_issues, fail_title="", fail_call="", **checks):
+        """Run the reporter; checks maps a prefix to (result, ok). Returns its exit code and gh calls."""
+        script = run_block(step(job(self.read("update.yml"), "report-check-failures"),
+                                "File, update or close each check's failure issue"))
+        environment = {"OPEN": json.dumps(open_issues), "FAIL_TITLE": fail_title, "FAIL_CALL": fail_call,
+                       "RUN_URL": "https://example.invalid/runs/1"}
+        for prefix in ("NSRT", "LIVE", "FOREVER"):
+            result, ok = checks.get(prefix, ("success", "true"))
+            environment[f"{prefix}_RESULT"], environment[f"{prefix}_OK"] = result, ok
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            log = directory / "gh.log"
+            log.touch()
+            completed = run_script(script, directory, self.FAKE_GH, LOG=str(log), **environment)
+            calls = [line for line in log.read_text().splitlines() if not line.startswith("issue list")]
+            return completed.returncode, calls
+
+    def test_a_failing_check_files_its_issue_once(self):
+        live = "The live build check is failing"
+        for label, outcome in (("failed before its last step", ("success", "")),
+                               ("timed out", ("cancelled", "")),
+                               ("failed", ("failure", ""))):
+            with self.subTest(label):
+                code, calls = self.report({}, LIVE=outcome)
+                self.assertEqual(0, code)
+                self.assertEqual([f"issue create --title {live} --body https://example.invalid/runs/1"], calls)
+
+    def test_a_check_still_failing_comments_on_the_open_issue(self):
+        nsrt = "The NSRT vocabulary check is failing"
+        code, calls = self.report({nsrt: [12, 15]}, NSRT=("success", ""))
+
+        self.assertEqual(0, code)
+        self.assertEqual(["issue comment 12 --body Still failing: https://example.invalid/runs/1"], calls)
+
+    def test_a_recovered_check_closes_every_open_issue(self):
+        forever = "The Forever live build check is failing"
+        code, calls = self.report({forever: [3, 4]})
+
+        self.assertEqual(0, code)
+        self.assertEqual(["issue close 3 --comment Passing again: https://example.invalid/runs/1",
+                          "issue close 4 --comment Passing again: https://example.invalid/runs/1"], calls)
+
+    def test_one_issue_failing_to_close_still_closes_the_rest(self):
+        forever = "The Forever live build check is failing"
+        code, calls = self.report({forever: [3, 4]}, fail_call="issue close 3 ")
+
+        self.assertNotEqual(0, code)
+        self.assertEqual(["issue close 3 --comment Passing again: https://example.invalid/runs/1",
+                          "issue close 4 --comment Passing again: https://example.invalid/runs/1"], calls)
+
+    def test_a_skipped_check_neither_files_nor_closes(self):
+        live = "The live build check is failing"
+        code, calls = self.report({live: [8]}, LIVE=("skipped", ""))
+
+        self.assertEqual(0, code)
+        self.assertEqual([], calls)
+
+    def test_one_title_failing_to_report_still_reports_the_others(self):
+        nsrt, live = "The NSRT vocabulary check is failing", "The live build check is failing"
+        code, calls = self.report({live: [5]}, fail_title=nsrt, NSRT=("success", ""),
+                                  LIVE=("success", ""), FOREVER=("success", ""))
+
+        self.assertNotEqual(0, code)
+        self.assertEqual([
+            "issue comment 5 --body Still failing: https://example.invalid/runs/1",
+            "issue create --title The Forever live build check is failing --body https://example.invalid/runs/1",
+        ], calls)
+
+    def test_a_failed_issue_lookup_never_files_a_duplicate(self):
+        nsrt = "The NSRT vocabulary check is failing"
+        code, calls = self.report({nsrt: [12]}, fail_title=nsrt, NSRT=("success", ""))
+
+        self.assertNotEqual(0, code)
+        self.assertEqual([], calls)
 
     def test_the_pr_lists_the_callouts_the_build_rendered(self):
         """Title and body come from one diff of the rendered Core.lua, never the vocabulary.

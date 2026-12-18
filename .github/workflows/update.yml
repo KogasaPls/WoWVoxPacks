@@ -124,9 +124,9 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
-      issues: write
     outputs:
       needs_update: ${{ steps.compare-vocabulary.outputs.needs_update }}
+      ok: ${{ steps.passed.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -242,36 +242,10 @@ jobs:
           path: |
             nsrt-vocabulary.new
             nsrt-alert-vocabulary.new
-      - name: File an issue when this check fails
-        # continue-on-error keeps the run green when this job breaks, so an issue is the
-        # failure's only visible trace. GH_REPO is set because a checkout failure lands here
-        # too, leaving gh without a local repository to infer it from.
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          title="The NSRT vocabulary check is failing"
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          number=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq '[.[] | select(.title == env.TITLE)][0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Still failing: $run_url"
-          else
-            gh issue create --title "$title" --body "$run_url"
-          fi
-      - name: Close the issue once this check passes again
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TITLE: The NSRT vocabulary check is failing
-        run: |
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          for number in $(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
-              --jq '.[] | select(.title == env.TITLE) | .number'); do
-            gh issue close "$number" --comment "Passing again: $run_url"
-          done
+      - name: Mark this check as passed
+        # Last, so a failure anywhere above leaves ok unset for report-check-failures.
+        id: passed
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
   check-live-build:
     runs-on: ubuntu-latest
     # The packs declare only the live interface, so a patch day needs a rebuild even when
@@ -279,11 +253,11 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
-      issues: write
     outputs:
       build: ${{ steps.follow.outputs.build }}
       game_version: ${{ steps.follow.outputs.game_version }}
       needs_update: ${{ steps.follow.outputs.needs_update }}
+      ok: ${{ steps.passed.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -324,44 +298,21 @@ jobs:
             echo "The declared interfaces cover the live build"
             echo "needs_update=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: File an issue when this check fails
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          title="The live build check is failing"
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          number=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq '[.[] | select(.title == env.TITLE)][0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Still failing: $run_url"
-          else
-            gh issue create --title "$title" --body "$run_url"
-          fi
-      - name: Close the issue once this check passes again
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TITLE: The live build check is failing
-        run: |
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          for number in $(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
-              --jq '.[] | select(.title == env.TITLE) | .number'); do
-            gh issue close "$number" --comment "Passing again: $run_url"
-          done
+      - name: Mark this check as passed
+        # Last, so a failure anywhere above leaves ok unset for report-check-failures.
+        id: passed
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
   check-forever-live-build:
     runs-on: ubuntu-latest
     # Kept apart from check-live-build so a Forever outage never holds back a retail bump.
     continue-on-error: true
     permissions:
       contents: read
-      issues: write
     outputs:
       forever_build: ${{ steps.follow.outputs.forever_build }}
       forever_game_version: ${{ steps.follow.outputs.forever_game_version }}
       needs_update: ${{ steps.follow.outputs.needs_update }}
+      ok: ${{ steps.passed.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -400,33 +351,61 @@ jobs:
             echo "The declared Forever interface covers the live build"
             echo "needs_update=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: File an issue when this check fails
-        if: failure()
+      - name: Mark this check as passed
+        # Last, so a failure anywhere above leaves ok unset for report-check-failures.
+        id: passed
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+  report-check-failures:
+    needs: [ check-nsrt-vocabulary, check-live-build, check-forever-live-build ]
+    # The checks carry continue-on-error, so a failure leaves the run green and an issue is
+    # its only visible trace. That also makes a check's result no failure signal, so this
+    # reads ok, which only each check's last step sets. Nothing needs this job, so it never
+    # holds back a build.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: File, update or close each check's failure issue
+        # GH_REPO, because there is no checkout to infer the repository from.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NSRT_RESULT: ${{ needs.check-nsrt-vocabulary.result }}
+          NSRT_OK: ${{ needs.check-nsrt-vocabulary.outputs.ok }}
+          LIVE_RESULT: ${{ needs.check-live-build.result }}
+          LIVE_OK: ${{ needs.check-live-build.outputs.ok }}
+          FOREVER_RESULT: ${{ needs.check-forever-live-build.result }}
+          FOREVER_OK: ${{ needs.check-forever-live-build.outputs.ok }}
         run: |
-          title="The Forever live build check is failing"
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          number=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq '[.[] | select(.title == env.TITLE)][0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "Still failing: $run_url"
-          else
-            gh issue create --title "$title" --body "$run_url"
-          fi
-      - name: Close the issue once this check passes again
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TITLE: The Forever live build check is failing
-        run: |
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          for number in $(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
-              --jq '.[] | select(.title == env.TITLE) | .number'); do
-            gh issue close "$number" --comment "Passing again: $run_url"
-          done
+          # Explicit returns, because a function called from an || list runs without -e.
+          report() {
+            local result=$1 ok=$2 title=$3 numbers number status=0
+            # A skipped check ran nothing, so it can neither file nor close.
+            if [ "$result" = "skipped" ]; then
+              echo "${title}: skipped"
+              return 0
+            fi
+            numbers=$(TITLE="$title" gh issue list --state open --search "in:title \"$title\"" \
+              --json number,title --jq '.[] | select(.title == env.TITLE) | .number') || return 1
+            if [ "$ok" = "true" ]; then
+              # Every duplicate gets its try, even after one fails to close.
+              for number in $numbers; do
+                gh issue close "$number" --comment "Passing again: $RUN_URL" || status=1
+              done
+              return "$status"
+            elif [ -n "$numbers" ]; then
+              gh issue comment "${numbers%%$'\n'*}" --body "Still failing: $RUN_URL" || return 1
+            else
+              gh issue create --title "$title" --body "$RUN_URL" || return 1
+            fi
+          }
+          failed=0
+          report "$NSRT_RESULT" "$NSRT_OK" "The NSRT vocabulary check is failing" || failed=1
+          report "$LIVE_RESULT" "$LIVE_OK" "The live build check is failing" || failed=1
+          report "$FOREVER_RESULT" "$FOREVER_OK" "The Forever live build check is failing" || failed=1
+          exit "$failed"
   create-pull-request:
     needs: [ check-earlier-build, check-bigwigs-voice-version, check-nsrt-vocabulary, check-live-build, check-forever-live-build ]
     # The NSRT and live build jobs carry continue-on-error, so their upstreams may be

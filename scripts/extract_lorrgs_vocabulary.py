@@ -3,17 +3,18 @@
 
 The lorrgs vocabulary is imported by hand, roughly once per season:
 
-    mkdir lorrgs-src && curl -sfL \\
-        https://github.com/gitarrg/lorrgs/archive/refs/heads/<default-branch>.tar.gz \\
+    git ls-remote https://github.com/gitarrg/lorrgs HEAD
+    mkdir lorrgs-src && curl -sfL https://github.com/gitarrg/lorrgs/archive/HEAD.tar.gz \\
         | tar -xz -C lorrgs-src --strip-components=1
     cd lorrgs-src && AWS_DEFAULT_REGION=us-east-1 uv run --frozen \\
         python <repo>/scripts/extract_lorrgs_vocabulary.py \\
         --source . --source-commit <commit> --output <repo>/lorrgs-vocabulary.txt
 
-lorgs constructs an AWS client while importing and botocore refuses to without a region;
-any region satisfies it, nothing is contacted. Overwriting an existing vocabulary first
-retires the callouts it removes into RetiredCallouts.json, so commit both, then dispatch
-"Check for updates" with force=true so the builder renders the new recordings.
+A tarball has no history, so pass the commit ls-remote printed; only a real checkout can
+supply its own. lorgs constructs an AWS client while importing and botocore refuses to
+without a region; any region satisfies it, nothing is contacted. Overwriting an existing
+vocabulary first retires the callouts it removes into RetiredCallouts.json, so commit both,
+then dispatch "Check for updates" with force=true so the builder renders the new recordings.
 """
 
 from __future__ import annotations
@@ -125,6 +126,10 @@ def replace_vocabulary(output: Path, content: str, retired_path: Path) -> None:
 def resolve_commit(source: Path, supplied_commit: str | None) -> str:
     if supplied_commit:
         return supplied_commit
+    # git walks upward, so a source without its own .git would report an enclosing repository.
+    if not (source / ".git").exists():
+        raise ValueError(
+            f"{source} is not a git checkout; pass --source-commit with the lorrgs commit")
     return subprocess.check_output(
         ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
     ).strip()
@@ -148,6 +153,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     source = args.source.resolve()
+    commit = resolve_commit(source, args.source_commit)
     sys.path.insert(0, str(source))
 
     from lorgs.data.season import CURRENT_SEASON
@@ -169,7 +175,7 @@ def main() -> int:
     content = render_vocabulary(
         names,
         repository=LORRGS_REPOSITORY,
-        commit=resolve_commit(source, args.source_commit),
+        commit=commit,
         season=CURRENT_SEASON.slug,
     )
     replace_vocabulary(args.output, content, args.retired)

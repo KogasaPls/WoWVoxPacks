@@ -8,6 +8,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Iterable
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 # NSAPI:TTS resolves a string through LibSharedMedia, then Media/Sounds/<string>.ogg, and
@@ -132,6 +133,35 @@ def composed_sites(text: str, pattern: re.Pattern[str], location: str) -> list[C
         for number, line in enumerate(text.splitlines(), start=1)
         if (match := pattern.search(line))
     ]
+
+
+def packager_ignores(source: Path) -> list[str]:
+    """The .pkgmeta ignore list: what the checkout holds but the published addon does not."""
+    pkgmeta = source / ".pkgmeta"
+    if not pkgmeta.is_file():
+        return []
+    ignored: list[str] = []
+    listing = False
+    for raw_line in pkgmeta.read_text(encoding="utf-8").splitlines():
+        line = re.sub(r"(^|\s)#.*", "", raw_line).rstrip()
+        entry = re.match(r"\s*-\s+(.+)", line)
+        if entry and listing:
+            ignored.append(entry.group(1).strip("\"'").rstrip("/"))
+        elif line and not entry:
+            listing = line == "ignore:"
+    return ignored
+
+
+def shipped_lua_files(source: Path) -> list[Path]:
+    """NSRT's own Lua that players get, without libraries or its simulator and tests."""
+    ignored = packager_ignores(source)
+
+    def ships(path: Path) -> bool:
+        name = path.relative_to(source).as_posix()
+        return "Libs" not in path.parts and not any(
+            fnmatchcase(name, entry) or name.startswith(f"{entry}/") for entry in ignored)
+
+    return sorted(path for path in source.glob("**/*.lua") if ships(path))
 
 
 def iter_alert_files(source: Path) -> list[Path]:
@@ -821,9 +851,7 @@ def spoken_in_direct_calls(source: Path) -> tuple[Counter[str], list[Composed]]:
     """
     spoken: Counter[str] = Counter()
     composed: list[Composed] = []
-    for path in sorted(source.glob("**/*.lua")):
-        if "Libs" in path.parts:
-            continue
+    for path in shipped_lua_files(source):
         text = strip_lua_comments(path.read_text(encoding="utf-8", errors="replace"))
         for call in LITERAL_CALL.finditer(text):
             spoken[call.group(1).strip()] += 1
@@ -879,9 +907,7 @@ def collect_spoken(source: Path) -> tuple[Counter[str], list[Composed]]:
 
 def buff_table_ids(source: Path) -> list[int]:
     ids: set[int] = set()
-    for path in sorted(source.glob("**/*.lua")):
-        if "Libs" in path.parts:
-            continue
+    for path in shipped_lua_files(source):
         text = strip_lua_comments(path.read_text(encoding="utf-8", errors="replace"))
         for match in BUFF_TABLE.finditer(text):
             depth = 1

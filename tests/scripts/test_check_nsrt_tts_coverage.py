@@ -622,6 +622,55 @@ FULL_VOCABULARY = (
     "Drop-Pool\nStack Up\nDisplayed Only\nSoak {rt1}\n")
 
 
+class ShippedFileTests(unittest.TestCase):
+    PKGMETA = """package-as: NorthernSkyRaidTools
+
+ignore:
+    - LICENSE # not Lua
+    - "tools"
+    - docs/*.lua
+
+move-folders:
+    NorthernSkyRaidTools/NorthernSkyRaidTools: NorthernSkyRaidTools
+"""
+
+    def shipped(self, pkgmeta, *names):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            if pkgmeta is not None:
+                (root / ".pkgmeta").write_text(pkgmeta, encoding="utf-8")
+            for name in names:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("", encoding="utf-8")
+            return [path.relative_to(root).as_posix() for path in checker.shipped_lua_files(root)]
+
+    def test_files_the_packager_ignores_are_not_read(self):
+        self.assertEqual(
+            ["NorthernSkyRaidTools/tools/A.lua", "NorthernSkyRaidTools/tools.lua", "toolset/B.lua"],
+            self.shipped(
+                self.PKGMETA, "tools/sim/tests.lua", "docs/example.lua", "toolset/B.lua",
+                "NorthernSkyRaidTools/tools.lua", "NorthernSkyRaidTools/tools/A.lua",
+                "NorthernSkyRaidTools/Libs/C.lua"))
+
+    def test_only_the_ignore_list_is_read(self):
+        self.assertEqual(["tools/A.lua"], self.shipped(
+            "ignore:\n- LICENSE\nmanual-changelog:\n- tools\n", "tools/A.lua"))
+
+    def test_everything_is_read_without_a_pkgmeta(self):
+        self.assertEqual(["tools/A.lua"], self.shipped(None, "tools/A.lua"))
+
+    def test_an_ignored_test_suite_speaks_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = write_source(directory)
+            (root / ".pkgmeta").write_text(self.PKGMETA, encoding="utf-8")
+            expected = checker.collect_spoken(root)[0]
+            tests = root / "tools" / "sim" / "tests.lua"
+            tests.parent.mkdir(parents=True)
+            tests.write_text(
+                'n:PlayReminderSound({TTS=s:secret()})\nenv.NSAPI:TTS("Silent")\n', encoding="utf-8")
+            self.assertEqual(expected, checker.collect_spoken(root)[0])
+
+
 class OptionalTextTests(unittest.TestCase):
     """NSRT's editor saves TTS = true for a ticked box with no TTS text, which speaks the text."""
 

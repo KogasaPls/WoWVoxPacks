@@ -7,7 +7,6 @@ AoE
 Arrows
 Aura of Wrath
 Bait
-Bait End
 Bait Orbs
 Bait Pool
 Beams

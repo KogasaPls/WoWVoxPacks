@@ -285,8 +285,11 @@ def generate(bigwigs: Path, littlewigs: Path, voice: Path, build: str,
         for spell, text in spells.items():
             if spell in listed or (only is not None and spell not in only):
                 continue
-            if spell in voiced and not renamed(spell, text):
-                continue
+            if spell in voiced:
+                # A comment that changes must not bring the old recording back.
+                text = next((name for name in (text, tracked.get(spell, "")) if renamed(spell, name)), "")
+                if not text:
+                    continue
             if not SPOKEN_NAME.fullmatch(text):
                 problems.append(f"{name} has no usable name for {spell}: {text!r}")
                 text = tracked.get(spell, "")

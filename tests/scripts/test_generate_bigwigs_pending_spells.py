@@ -151,6 +151,18 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
         self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("Caustic Waves", "XXX check this"))
         renamed("Caustic Waves")
 
+    def test_a_tracked_rename_outlives_its_comment(self):
+        """Dropping it would record the old name again, and the new one again after that."""
+        self.write("voice/Tools/spells-mid-raid.txt", "1292188\tToxic Tide\n")
+        tracked = "1292188\tCaustic Waves\n"
+        for comment in ("-- Costic Waves", "", "-- Caustic Waves XXX check"):
+            for module in (MODULE, MODULE.replace('PlaySound(1310738,', "PlaySound(key,")):
+                with self.subTest(comment):
+                    self.write("bigwigs/Abyss/Ulatek.lua", module.replace("-- Caustic Waves", comment))
+                    self.assertIn(tracked.strip(), self.spells(self.generate(tracked=tracked)[0]))
+        self.game[1292188] = "Toxic Tide"
+        self.assertNotIn(tracked.strip(), self.spells(self.generate(tracked=tracked)[0]))
+
     def test_a_typo_in_a_comment_does_not_replace_a_recording(self):
         self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("Caustic Waves", "Costic Waves"))
         self.assertEqual(2, len(self.entries()))
@@ -380,7 +392,8 @@ function mod:BladeCombo""")
     def test_a_module_the_live_client_leaves_early_is_skipped(self):
         for check, entries, problems in (("BigWigsLoader.isNext", ["1303488\tSavage Maul"], 0),
                                          ("not BigWigsLoader.isNext", [], 0),
-                                         ("mod:Retail()", [], 0), ("mod:Mists()", [], 1)):
+                                         ("mod:Retail()", [], 0), ("mod:Mists()", [], 1),
+                                         ("not mod", ["1303488\tSavage Maul"], 0)):
             with self.subTest(check):
                 listed, refused = self.dungeon(f"if {check} then return end\n" + DUNGEON)
                 self.assertEqual((entries, problems), (listed, len(refused)))

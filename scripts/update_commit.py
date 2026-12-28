@@ -66,7 +66,7 @@ def describe(
                      if path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])]
     ability_recordings = {path.stem for path in ability_paths}
     deleted = ability_recordings - {path.stem for path in ability_paths if (repository / path).exists()}
-    replaced = {Path(path).stem for path in tracked_paths.splitlines()} & ability_recordings - deleted
+    replaced = {Path(path).stem for path in tracked_paths.splitlines()} & ability_recordings
     scope = next(iter(affected)) if len(affected) == 1 else "packs"
     descriptions = []
     kind = "fix"

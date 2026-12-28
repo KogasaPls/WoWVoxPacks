@@ -85,6 +85,8 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
     def test_a_next_patch_module_waits_for_its_build(self):
         self.write("bigwigs/Abyss/Ulatek.lua", "if not BigWigsLoader.isNext then return end\n" + MODULE)
         self.write("bigwigs/Loader.lua", LOADER.replace("120200", "120205"))
+        self.write("bigwigs/Abyss/BigWigs_Abyss.toc", TOC + "Live.lua\n")
+        self.write("bigwigs/Abyss/Live.lua", 'BigWigs:NewBoss("Live")\nself:PlaySound(1292188, "info")\n')
         self.assertEqual([], self.entries("12.2.0.72000"))
         self.assertEqual(2, len(self.entries("12.2.5.72000")))
 
@@ -123,10 +125,14 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
     def test_an_unreadable_line_never_drops_a_tracked_spell(self):
         kept = ("1310738\tToxic Womb", "1310763\tFester Burst")
         for module in (MODULE.replace('PlaySound(1310738,', "PlaySound(args.spellId,"),
-                       MODULE.replace("Toxic Womb", "Toxic/Womb")):
+                       MODULE.replace("Toxic Womb", "Toxic/Womb"),
+                       MODULE.replace('PlaySound(1310738,', "PlaySound(args.spellId,")
+                       .replace("1310738, -- Toxic Womb", "1310738,")):
             with self.subTest():
                 self.write("bigwigs/Abyss/Ulatek.lua", module)
-                self.assert_left_out("Ulatek.lua", *kept, tracked="1310738\tToxic Womb\n")
+                text, refused = self.generate(tracked="1310738\tToxic Womb\n")
+                self.assertCountEqual(kept, self.spells(text))
+                self.assertTrue(refused)
 
     def test_notes_after_a_name_are_not_spoken(self):
         for comment in ("Toxic Womb (1287265)", "Toxic Womb [Stage 1 Only]", "Toxic Womb,",
@@ -159,6 +165,14 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
     def test_a_changed_layout_is_refused(self):
         self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("NewBoss", "NewModule"))
         self.assert_refused("no boss modules")
+
+    def test_a_renamed_sound_call_is_refused(self):
+        self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace(":PlaySound(", ":PlayAlert("))
+        self.assert_refused("plays a sound")
+
+    def test_a_voice_pack_that_caught_up_empties_the_list(self):
+        self.write("voice/Tools/spells-mid-raid.txt", "1292188\tA\n1310738\tB\n1310763\tC\n")
+        self.assertEqual([], self.entries())
 
     def test_an_empty_voice_list_is_refused(self):
         self.write("voice/Tools/spells-mid-raid.txt", "; nothing\n")

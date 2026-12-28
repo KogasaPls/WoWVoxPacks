@@ -26,6 +26,7 @@ NEXT_BUILD = re.compile(r"\bisNext = build >= (\d+)")
 SOUND_CALL = re.compile(r":PlaySound\(\s*([^,)]+)")
 SPELL_ID = re.compile(r"-?\d+")
 OPTIONS = re.compile(r"^function mod:GetOptions\(.*?^end", re.DOTALL | re.MULTILINE)
+OPTION_ID = re.compile(r"^\s*\{?\s*(-?\d+)\b", re.MULTILINE)
 OPTION = re.compile(r"^\s*\{?\s*(-?\d+)\b[^\n]*?--[ \t]*(\S[^\n]*?)[ \t]*$", re.MULTILINE)
 # What the option comments add after a name: "(1287265)", "[Stage 1 Only]", a stray comma.
 NOTE = re.compile(r"\s+(?:\([^()]*\)|\[[^\[\]]*\]|,.*)$|,$")
@@ -82,8 +83,8 @@ def announced_spells(name: str, source: str, tracked: dict[int, str],
     options = OPTIONS.search(source)
     names = {int(spell): NOTE.sub("", text)
              for spell, text in OPTION.findall(options[0] if options else "")}
-    if runtime:
-        played |= names.keys() & tracked.keys()
+    if runtime and options:
+        played |= {int(spell) for spell in OPTION_ID.findall(options[0])} & tracked.keys()
     ordered = {spell: names[spell] for spell in names if spell in played}
     return ordered | {spell: "" for spell in sorted(played - ordered.keys())}
 
@@ -94,7 +95,7 @@ def generate(bigwigs: Path, voice: Path, build: str, tracked_text: str = "") -> 
     tracked = {int(spell): text for spell, text in TRACKED.findall(tracked_text)}
     refused: list[str] = []
     sections = []
-    modules = 0
+    modules = announced = 0
     for toc in sorted(bigwigs.glob("*/BigWigs_*.toc")):
         contents = read(toc)
         if not BOSS_ADDON.search(contents):
@@ -117,7 +118,9 @@ def generate(bigwigs: Path, voice: Path, build: str, tracked_text: str = "") -> 
                 if interface(build) < int(threshold[1]):
                     continue
             missing = {}
-            for spell, text in announced_spells(name, source, tracked, refused).items():
+            spells = announced_spells(name, source, tracked, refused)
+            announced += len(spells)
+            for spell, text in spells.items():
                 if spell in listed:
                     continue
                 if not SPOKEN_NAME.fullmatch(text):
@@ -135,6 +138,9 @@ def generate(bigwigs: Path, voice: Path, build: str, tracked_text: str = "") -> 
             sections.append(f"{RULE}\n; Zone: {zone}\n{RULE}\n\n" + "\n".join(bosses))
     if not modules:
         raise UpstreamShapeError("BigWigs has no boss modules where they are expected")
+    # An empty list drops every pending recording, so it has to mean BigWigs_Voice caught up.
+    if not announced:
+        raise UpstreamShapeError("no BigWigs module plays a sound for a spell")
     return "\n".join([HEADER, *sections]), refused
 
 

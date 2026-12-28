@@ -365,13 +365,30 @@ class GitTests(unittest.TestCase):
         self.assertEqual("Toxic Brood", outputs["removed"])
 
     def test_a_spell_bigwigs_voice_caught_up_on_is_not_removed(self):
+        """Its own spelling or pronunciation hint can render the recording again."""
         self.pending_spell_update()
         self.commit("feat(bigwigs_voice): add Ula'tek callouts")
         (self.directory / "bigwigs-voice-pending-spells.txt").write_text("; none\n")
-        (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/2.ogg").write_text("recording")
+        sounds = self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds"
+        (sounds / "1310738.ogg").write_text("rendered from BigWigs_Voice's text")
 
         self.assertEqual("feat(bigwigs_voice): sync ability callouts for BigWigs Voice v12.1.5",
                          self.update_subject("--bigwigs-version", "v12.1.5"))
+
+    def test_a_forced_rebuild_from_a_moved_default_branch_is_a_sync(self):
+        self.pending_spell_update()
+        self.commit("feat(bigwigs_voice): add Ula'tek callouts")
+        (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/2.ogg").write_text("recording")
+
+        self.assertEqual("feat(bigwigs_voice): sync ability callouts for BigWigs Voice v12.1.0.4",
+                         self.update_subject("--bigwigs-version", "v12.1.0.4"))
+
+    def test_a_listed_spell_without_a_recording_is_not_announced(self):
+        self.pending_spell_update()
+        (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/1310763.ogg").unlink()
+
+        self.assertEqual("feat(bigwigs_voice): add Toxic Womb callout",
+                         self.update_subject("--bigwigs-version", "v12.1.0.4"))
 
     def test_a_compatibility_only_update_does_not_claim_new_ability_callouts(self):
         self.commit("fix(bigwigs_voice): support WoW 12.1.0", **{

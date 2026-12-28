@@ -26,11 +26,11 @@ def committed(name: str, repository: Path) -> str:
     return git("show", f"HEAD:{name}", repository=repository)
 
 
-def pending_spell_changes(repository: Path, recordings: set[str]) -> dict[str, list[str]]:
+def pending_spell_changes(repository: Path, recordings: set[str], deleted: set[str]) -> dict[str, list[str]]:
     """Names this update added to, renamed in or removed from the pending spells, in file order.
 
-    Only spells whose recording changed count: one BigWigs_Voice caught up on leaves the list
-    and keeps its recording.
+    Only spells whose recording changed count. One BigWigs_Voice caught up on leaves the list but
+    still has a recording, perhaps a new one, so only a deleted recording is a removal.
     """
     path = repository / PENDING_SPELLS
     entry = re.compile(r"^(-?\d+)\t(.+)$", re.MULTILINE)
@@ -40,7 +40,7 @@ def pending_spell_changes(repository: Path, recordings: set[str]) -> dict[str, l
         "add": [name for spell, name in after.items() if spell in recordings and spell not in before],
         "rename": [name for spell, name in after.items()
                    if spell in recordings and before.get(spell, name) != name],
-        "remove": [name for spell, name in before.items() if spell in recordings and spell not in after],
+        "remove": [name for spell, name in before.items() if spell in deleted and spell not in after],
     }
     return {verb: list(dict.fromkeys(names)) for verb, names in changes.items() if names}
 
@@ -60,10 +60,10 @@ def describe(
     )
     changed_paths = paths.splitlines()
     affected = packaged_addons(changed_paths)
-    ability_recordings = {
-        Path(path).stem for path in changed_paths
-        if path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])
-    }
+    ability_paths = [Path(path) for path in changed_paths
+                     if path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])]
+    ability_recordings = {path.stem for path in ability_paths}
+    deleted = ability_recordings - {path.stem for path in ability_paths if (repository / path).exists()}
     scope = next(iter(affected)) if len(affected) == 1 else "packs"
     descriptions = []
     kind = "fix"
@@ -83,7 +83,7 @@ def describe(
             if removed:
                 details.append(f"remove {callout_list(removed)}")
         if addon == "bigwigs_voice" and ability_recordings:
-            spells = pending_spell_changes(repository, ability_recordings)
+            spells = pending_spell_changes(repository, ability_recordings, deleted)
             if "add" in spells:
                 kind = "feat"
             details += [f"{verb} {callout_list(names)}" for verb, names in spells.items()]

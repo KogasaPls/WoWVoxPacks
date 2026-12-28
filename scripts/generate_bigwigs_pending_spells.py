@@ -28,14 +28,19 @@ SOUND_CALL = re.compile(r":PlaySound\(\s*([^,)]+)")
 SPELL_ID = re.compile(r"-?\d+")
 FUNCTION = re.compile(r"^(\t*)function mod:(\w+)\(.*?^\1end", re.DOTALL | re.MULTILINE)
 OPTIONS = re.compile(r"^(\t*)function mod:GetOptions\(.*?^\1end", re.DOTALL | re.MULTILINE)
-VERSION_GUARD = re.compile(r"if (mod:Retail\(\)|BigWigsLoader\.isNext) then\s*(?:--.*)?$")
+BRANCH = re.compile(r"(?:else)?if (.+?) then\s*(?:--.*)?$")
+# Everything a module's option list holds besides spells: named toggles, and markers and the like
+# kept in a local.
+OPTION_LINE = re.compile(r'\{?\s*(-?\d+|"[^"]*"|\w+)(?:\s*,\s*"[^"]*")*\s*,?\s*\}?\s*,?')
+TOGGLE = re.compile(r"\b(\w+) = (?:mod|self):Add\w+Option\(")
 LOGGED_KEY = "args.spellId"
 LOG_CALL = re.compile(r':Log\("\w+",\s*"(\w+)",([^)]*)\)')
 REGISTERED = re.compile(r':Log\([^"\n]*"\w+",\s*"(\w+)"')
-INSTANCE = re.compile(r'BigWigs:NewBoss\("[^"\n]+",\s*(-?\d+)')
+# One instance ID, a table of them, or an expression that picks one.
+INSTANCE = re.compile(r'BigWigs:NewBoss\("[^"\n]+",\s*(\{[^}]*\}|-?\d+|[^\n]*)')
 SEASON = re.compile(r"^\t+currentSeason = \{\n(.*?)^\t+\},", re.DOTALL | re.MULTILINE)
 SEASON_DUNGEON = re.compile(
-    r"\s*\[(\d+)\] = ((not )?public\.isNext and )?lw_cs(?: or nil)?,\s*--\s*([\w' :-]+?)\s*$")
+    r"\s*\[(\d+)\] = ((not )?public\.isNext and )?lw_cs(?: or nil)?,\s*--\s*(\S.*?)\s*$")
 OPTION_ID = re.compile(r"^\s*\{?\s*(-?\d+)\b", re.MULTILINE)
 OPTION = re.compile(r"^\s*\{?\s*(-?\d+)\b[^\n]*?--[ \t]*(\S[^\n]*?)[ \t]*$", re.MULTILINE)
 # What the option comments add after a name: "(1287265)", "[Stage 1 Only]", a stray comma.
@@ -72,18 +77,25 @@ def interface(build: str) -> int:
     return major * 10000 + minor * 100 + patch
 
 
-def live_source(source: str, next_live: bool) -> str:
-    """The module without the branches and replaced functions this client never runs.
+def live_source(source: str, next_live: bool) -> tuple[str, list[str]]:
+    """The module without the branches and replaced functions this client never runs, and the
+    version checks this could not read.
 
     Dungeons that return from an old expansion keep their old options and handlers, and replace
     them inside a version check.
     """
+    checks = {"mod:Retail()": True, "mod:Classic()": False, "BigWigsLoader.isNext": next_live}
+    checks |= {f"not {check}": not live for check, live in checks.items()}
     kept = []
+    unread = []
     taken = None
     for line in source.splitlines():
-        guard = VERSION_GUARD.match(line)
-        if guard:
-            taken = next_live if "isNext" in guard[1] else True
+        branch = BRANCH.match(line)
+        if branch:
+            taken = checks.get(branch[1]) if line.startswith("if") else None
+            if taken is None:
+                unread.append(branch[1])
+                taken = True
         elif taken is not None and line.startswith("else"):
             taken = not taken
         elif taken is not None and line.startswith("end"):
@@ -92,7 +104,22 @@ def live_source(source: str, next_live: bool) -> str:
             kept.append(line)
     source = "\n".join(kept)
     last = {function[2]: function.start() for function in FUNCTION.finditer(source)}
-    return FUNCTION.sub(lambda function: function[0] if last[function[2]] == function.start() else "", source)
+    return FUNCTION.sub(lambda function: function[0] if last[function[2]] == function.start() else "",
+                        source), unread
+
+
+def unread_options(options: str, source: str) -> list[str]:
+    """The lines of an option list that are neither a spell nor a toggle."""
+    toggles = set(TOGGLE.findall(source))
+    lines = []
+    for line in options.partition("return {")[2].splitlines()[1:]:
+        line = LINE_COMMENT.sub("", line).strip()
+        if line.startswith("}"):
+            break
+        option = OPTION_LINE.fullmatch(line)
+        if line and not (option and (option[1] in toggles or not option[1].isidentifier())):
+            lines.append(line)
+    return lines
 
 
 def announced_spells(name: str, source: str, tracked: dict[int, str], refused: list[str],
@@ -103,12 +130,13 @@ def announced_spells(name: str, source: str, tracked: dict[int, str], refused: l
     its ordinary sound. A module this cannot fully read keeps the spells already tracked, so a
     changed line upstream never drops a recording.
     """
-    source = BLOCK_COMMENT.sub("", source)
-    returning = len(OPTIONS.findall(source)) > 1
-    source = live_source(source, next_live)
+    whole = BLOCK_COMMENT.sub("", source)
+    returning = len(OPTIONS.findall(whole)) > 1
+    source, unread = live_source(whole, next_live)
+    refused += [f"{name} has a version check this cannot read: {check}" for check in unread]
     code = LINE_COMMENT.sub("", source)
     played = set()
-    runtime = False
+    runtime = bool(unread)
     handlers = {function[2]: function[0] for function in FUNCTION.finditer(code)}
     for key in SOUND_CALL.findall(code):
         key = key.strip()
@@ -137,9 +165,17 @@ def announced_spells(name: str, source: str, tracked: dict[int, str], refused: l
     names = {int(spell): NOTE.sub("", text)
              for spell, text in OPTION.findall(options[0] if options else "")}
     keys = [int(spell) for spell in OPTION_ID.findall(options[0] if options else "")]
-    if runtime:
-        played |= set(keys) & tracked.keys()
+    # Elsewhere the check on played keys below finds these.
+    for line in unread_options(options[0], whole) if options and returning else ():
+        refused.append(f"{name} has an option this cannot read: {line}")
+        runtime = True
     announced = {spell: names.get(spell, "") for spell in keys if spell in played}
+    if runtime:
+        mentioned = {int(spell) for spell in SPELL_ID.findall(whole)} & tracked.keys()
+        announced |= {spell: tracked[spell] for spell in sorted(mentioned - announced.keys())}
+    if unread:
+        # The options may be another client's, and whatever this returns is recorded.
+        return {spell: text for spell, text in announced.items() if spell in tracked}
     # BigWigs is silent for a key that is not an option. In a returning dungeon that is an old
     # handler; anywhere else it is an option this failed to read.
     return announced if returning else announced | {
@@ -234,10 +270,18 @@ def generate(bigwigs: Path, littlewigs: Path, voice: Path, build: str,
     past = []
     for name, source in dungeon_modules(littlewigs):
         instance = INSTANCE.search(source)
-        if instance and int(instance[1]) in dungeons:
-            seasonal[int(instance[1])] += 1
-            collect(dungeons[int(instance[1])], name, source)
-        elif instance:
+        if not instance:
+            continue
+        instances = [int(number) for number in SPELL_ID.findall(LINE_COMMENT.sub("", instance[1]))]
+        if not instances:
+            refused.append(f"{name} does not say which instance it is for")
+        current = [number for number in instances if number in dungeons]
+        if len(instances) == 1 and current:
+            seasonal[current[0]] += 1
+            collect(dungeons[current[0]], name, source)
+        elif current:
+            collect("Several dungeons", name, source)
+        else:
             past.append((name, source))
     absent = [dungeons[instance] for instance, modules in seasonal.items() if not modules]
     if absent:

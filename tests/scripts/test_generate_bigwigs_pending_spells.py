@@ -297,6 +297,75 @@ function mod:BladeCombo""")
         self.write("voice/Tools/spells-mid-dung.txt", "1303488\tSavage Maul\n")
         self.assertEqual(([], []), self.dungeon(build=later, tracked="1303488\tSavage Maul\n"))
 
+    def test_a_past_dungeon_never_fails_the_check(self):
+        unreadable = DUNGEON.replace("1303115, --", "aerialSmash, --")
+        self.assertEqual((["1303488\tSavage Maul"], []),
+                         self.dungeon(unreadable, "12.2.0.72000", "1303488\tSavage Maul\n"))
+
+    def test_an_unreadable_option_in_a_returning_dungeon_is_reported(self):
+        for option in ("savageMaul,", "mod:Retail() and 1303488 or nil,", "1303115, 1303488,"):
+            with self.subTest(option):
+                module = DUNGEON.replace("1303488, -- Savage Maul", f"{option} -- Savage Maul")
+                for tracked, kept in (("", []), ("1303488\tSavage Maul\n", ["1303488\tSavage Maul"])):
+                    entries, refused = self.dungeon(module, tracked=tracked)
+                    self.assertEqual(kept, entries)
+                    self.assertEqual(1, len(refused), refused)
+                    self.assertIn(option.split()[0], refused[0])
+
+    def test_toggles_among_the_options_are_not_reported(self):
+        module = DUNGEON.replace("\t\t\t1303488, --", '\t\t\t"stages",\n\t\t\t{autotalk, "SAY"},\n\t\t\t{1303488, "TANK"}, --')
+        module = module.replace("function mod:GetOptions", "local autotalk = mod:AddAutoTalkOption(true)\nfunction mod:GetOptions", 1)
+        self.assertEqual((["1303488\tSavage Maul"], []), self.dungeon(module))
+
+    def test_another_clients_branch_is_ignored(self):
+        classic = DUNGEON + DUNGEON.split("\nend\n", 2)[2].split("\nfunction mod:BladeCombo")[0].replace(
+            "mod:Retail()", "mod:Classic()").replace("1303488", "74670").replace("Savage Maul", "Blitz") + "\n"
+        self.assertIn("if mod:Classic() then", classic)
+        self.assertEqual((["1303488\tSavage Maul"], []), self.dungeon(classic))
+
+    def test_a_negated_version_check_is_read(self):
+        for check in ("not mod:Classic()", "not BigWigsLoader.isNext"):
+            with self.subTest(check):
+                self.assertEqual((["1303488\tSavage Maul"], []),
+                                 self.dungeon(DUNGEON.replace("mod:Retail()", check)))
+
+    def test_an_unreadable_version_check_adds_nothing_and_keeps_what_is_tracked(self):
+        for check in ("mod:Mists()", "mod:Vanilla() or mod:Retail()"):
+            for tracked, kept in (("", []), ("1303488\tSavage Maul\n", ["1303488\tSavage Maul"])):
+                with self.subTest(check, tracked=tracked):
+                    entries, refused = self.dungeon(DUNGEON.replace("mod:Retail()", check), tracked=tracked)
+                    self.assertEqual(kept, entries)
+                    self.assertEqual(1, len(refused), refused)
+                    self.assertIn(check, refused[0])
+
+    def test_a_module_for_several_dungeons_counts_once_one_is_in_season(self):
+        shared = DUNGEON.replace("1762, 2172", "{1762, 1195}")
+        self.write("littlewigs/LittleWigs.toc", LITTLEWIGS_TOC + "Trash.lua\n")
+        self.write("littlewigs/Trash.lua", shared)
+        self.assertIn("1303488\tSavage Maul", self.entries())
+        self.write("littlewigs/Trash.lua", shared.replace("{1762, 1195}", "{1195, 9999}"))
+        self.assertNotIn("1303488\tSavage Maul", self.entries())
+        self.write("littlewigs/Trash.lua", shared.replace("{1762, 1195}", "seasonDungeons"))
+        self.assert_left_out("Trash.lua.*instance", "1310738\tToxic Womb", "1310763\tFester Burst")
+
+    def test_a_shared_module_does_not_stand_in_for_a_missing_dungeon(self):
+        self.write("littlewigs/LittleWigs.toc", "Trash.lua\n")
+        self.write("littlewigs/Trash.lua", DUNGEON.replace("1762, 2172", "{1762, 1195}"))
+        self.assert_refused("no modules for Kings' Rest")
+
+    def test_a_logged_key_outside_a_handler_is_reported(self):
+        entries, refused = self.dungeon(DUNGEON + "local function hit(self, args)\n\tself:PlaySound(args.spellId)\nend\n")
+        self.assertEqual(["1303488\tSavage Maul"], entries)
+        self.assertEqual(1, len(refused), refused)
+        self.assertIn("outside a handler", refused[0])
+
+    def test_punctuation_in_a_dungeon_name_is_read(self):
+        for dungeon in ("Ara-Kara, City of Echoes", "The MOTHERLODE!!"):
+            with self.subTest(dungeon):
+                self.write("bigwigs/Loader.lua", LOADER.replace("Kings' Rest", dungeon))
+                self.assertEqual((["1303488\tSavage Maul"], []), self.dungeon())
+                self.assertIn(f"; Zone: {dungeon}\n", self.generate()[0])
+
     def test_a_played_key_missing_from_the_options_is_reported(self):
         self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("\t\t1310738, -- Toxic Womb\n", ""))
         self.assert_left_out("1310738", "1310763\tFester Burst")

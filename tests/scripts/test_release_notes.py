@@ -317,6 +317,34 @@ class GitTests(unittest.TestCase):
             self.update_subject("--bigwigs-version", "v12.1.5", "--game-version", "12.1.5"),
         )
 
+    def pending_spell_update(self):
+        self.commit("feat(bigwigs_voice): add Kith'ix callouts", **{
+            "bigwigs__voice__version.txt": "v12.1.0.4\n",
+            "bigwigs__voice__pending__spells.txt": "; Boss: Kith'ix\n1301511\tVoidswarm\n",
+            "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/1301511.ogg": "recording",
+        })
+        (self.directory / "bigwigs-voice-pending-spells.txt").write_text(
+            "; Boss: Kith'ix\n1301511\tVoidswarm\n\n; Boss: Ula'tek\n1310738\tToxic Womb\n1310763\tFester Burst\n")
+        (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/1310738.ogg").write_text("recording")
+
+    def test_updater_names_spells_voiced_ahead_of_bigwigs_voice(self):
+        """An unmoved BigWigs_Voice version synced nothing, so the title must not claim it did."""
+        self.pending_spell_update()
+
+        outputs = self.update_outputs("--bigwigs-version", "v12.1.0.4")
+
+        self.assertEqual("feat(bigwigs_voice): add Toxic Womb, Fester Burst callouts", outputs["subject"])
+        self.assertEqual("Fester Burst\nToxic Womb", outputs["added"])
+
+    def test_updater_names_new_spells_and_a_sync_that_land_together(self):
+        self.pending_spell_update()
+
+        self.assertEqual(
+            "feat(bigwigs_voice): add Toxic Womb, Fester Burst callouts; "
+            "sync ability callouts for BigWigs Voice v12.1.5",
+            self.update_subject("--bigwigs-version", "v12.1.5"),
+        )
+
     def test_a_compatibility_only_update_does_not_claim_new_ability_callouts(self):
         self.commit("fix(bigwigs_voice): support WoW 12.1.0", **{
             "bigwigs__voice-version.txt": "v12.1.0.3\n",

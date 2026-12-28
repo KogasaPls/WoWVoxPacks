@@ -87,7 +87,7 @@ public sealed class BigWigsVoiceAddOnService(
             IReadOnlyList<BigWigsVoiceSoundFile> listed = pendingSpells.ListedUpstream(_soundFiles);
             if (listed.Count > 0)
             {
-                logger.LogWarning("BigWigs_Voice now lists {SpellIds} itself; delete them from {FileName}",
+                logger.LogWarning("BigWigs_Voice now lists {SpellIds} itself; the update workflow drops them from {FileName}",
                     string.Join(", ", listed.Select(sound => sound.SpellId)), BigWigsVoicePendingSpells.FileName);
             }
         }

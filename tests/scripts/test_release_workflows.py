@@ -197,6 +197,31 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn(handwritten, add_paths)
             self.assertIn(f"--vocabulary {handwritten}", updater)
 
+    def test_spells_bigwigs_announces_first_reach_the_update_pull_request(self):
+        """BigWigs_Voice syncs rarely, and nothing used to compare it with what BigWigs announces.
+
+        The pending list was filled in by hand for one boss, and three mythic Ula'tek abilities
+        went unvoiced from September to December.
+        """
+        updater = (
+            REPOSITORY_ROOT / ".github/workflows/update.yml"
+        ).read_text(encoding="utf-8")
+        check = job(updater, "check-bigwigs-spells")
+        self.assertIn("python3 scripts/generate_bigwigs_pending_spells.py", check)
+        self.assertIn("path: bigwigs-voice-pending-spells.new", check)
+
+        build = job(updater, "create-pull-request")
+        header = build.split("\n    steps:", 1)[0]
+        condition = "if: ${{ needs.check-bigwigs-spells.outputs.needs_update == 'true' }}"
+        self.assertIn("needs.check-bigwigs-spells.outputs.needs_update == 'true'", header)
+        self.assertIn(condition, step(build, "Download the new spells"))
+        self.assertIn(condition, step(build, "Apply the new spells"))
+        self.assertIn("run: mv bigwigs-voice-pending-spells.new bigwigs-voice-pending-spells.txt",
+                      step(build, "Apply the new spells"))
+        self.assertLess(build.index("- name: Apply the new spells"), build.index("- name: Plan the build"))
+        add_paths = build.split("add-paths: |", 1)[1].split("sign-commits:", 1)[0]
+        self.assertIn("bigwigs-voice-pending-spells.txt", add_paths)
+
     def test_a_new_live_build_reaches_the_update_pull_request(self):
         """The settings and the TOCs must land together, or every later run rebuilds for nothing.
 
@@ -811,6 +836,7 @@ class HardeningTests(unittest.TestCase):
 
     CHECKS = {
         "check-nsrt-vocabulary": ("NSRT", "The NSRT vocabulary check is failing"),
+        "check-bigwigs-spells": ("SPELLS", "The BigWigs spell check is failing"),
         "check-live-build": ("LIVE", "The live build check is failing"),
         "check-forever-live-build": ("FOREVER", "The Forever live build check is failing"),
     }
@@ -821,7 +847,8 @@ class HardeningTests(unittest.TestCase):
         reporter = job(updater, "report-check-failures")
         header = reporter.split("\n    steps:", 1)[0]
 
-        self.assertIn("    needs: [ check-nsrt-vocabulary, check-live-build, check-forever-live-build ]\n", header)
+        self.assertIn("    needs: [ check-nsrt-vocabulary, check-bigwigs-spells, check-live-build,"
+                      " check-forever-live-build ]\n", header)
         self.assertIn("    if: ${{ !cancelled() }}\n", header)
         self.assertIn("    permissions:\n      issues: write\n    steps:", reporter)
         self.assertNotIn("actions/checkout", reporter)
@@ -878,7 +905,7 @@ class HardeningTests(unittest.TestCase):
                                 "File, update or close each check's failure issue"))
         environment = {"OPEN": json.dumps(open_issues), "FAIL_TITLE": fail_title, "FAIL_CALL": fail_call,
                        "RUN_URL": "https://example.invalid/runs/1"}
-        for prefix in ("NSRT", "LIVE", "FOREVER"):
+        for prefix in ("NSRT", "SPELLS", "LIVE", "FOREVER"):
             result, ok = checks.get(prefix, ("success", "true"))
             environment[f"{prefix}_RESULT"], environment[f"{prefix}_OK"] = result, ok
         with tempfile.TemporaryDirectory() as temporary:
@@ -1005,6 +1032,27 @@ class HardeningTests(unittest.TestCase):
                 lines = result.stdout.splitlines()
                 self.assertEqual(sorted(logged), sorted(line for line in lines if line.startswith(("<", ">"))))
                 self.assertFalse([line for line in lines if line.startswith("::")])
+
+    def test_the_spell_comparison_ignores_comments_and_order(self):
+        compare = run_block(step(job(self.read("update.yml"), "check-bigwigs-spells"),
+                                 "Compare against the tracked spells"))
+        cases = {
+            "unchanged": ("; by hand\n1\tA\n2\tB\n", "; generated\n\n2\tB\n1\tA\n", "false", []),
+            "added": ("1\tA\n", "1\tA\n2\tB\n", "true", ["> 2\tB"]),
+            "caught up": ("1\tA\n", "; none\n", "true", ["< 1\tA"]),
+            "still empty": ("; none\n", "; none\n\n", "false", []),
+        }
+        for label, (tracked, generated, expected, logged) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                (directory / "bigwigs-voice-pending-spells.txt").write_text(tracked)
+                (directory / "bigwigs-voice-pending-spells.new").write_text(generated)
+                output = directory / "output.txt"
+                result = run_script(compare, directory, "exit 1\n", GITHUB_OUTPUT=str(output))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(f"needs_update={expected}\n", output.read_text())
+                self.assertEqual(logged, [line for line in result.stdout.splitlines()
+                                          if line.startswith(("<", ">"))])
 
     def test_a_release_packages_and_tags_its_own_merge(self):
         release_creator = self.read("create-release.yml")

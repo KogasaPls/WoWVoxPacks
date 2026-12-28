@@ -1,10 +1,15 @@
 """Describe an automatic update using its rendered addon changes."""
 
 import argparse
+import re
 import secrets
 from pathlib import Path
 
 from release_notes import ADDONS, OUTPUT_ROOTS, git, packaged_addons, registered_callouts
+
+
+PENDING_SPELLS = "bigwigs-voice-pending-spells.txt"
+VOICE_VERSION = "bigwigs-voice-version.txt"
 
 
 def callout_list(names: list[str]) -> str:
@@ -12,6 +17,24 @@ def callout_list(names: list[str]) -> str:
     if len(names) > 3:
         displayed += f" and {len(names) - 3} more"
     return f"{displayed} callout{'s' if len(names) != 1 else ''}"
+
+
+def committed(name: str, repository: Path) -> str:
+    """The file at HEAD, or nothing when HEAD has no such file."""
+    if not git("ls-tree", "--name-only", "HEAD", "--", name, repository=repository):
+        return ""
+    return git("show", f"HEAD:{name}", repository=repository)
+
+
+def new_pending_spells(repository: Path) -> list[str]:
+    """Names of the spells this update voices ahead of BigWigs_Voice, in file order."""
+    path = repository / PENDING_SPELLS
+    if not path.is_file():
+        return []
+    entry = re.compile(r"^(-?\d+)\t(.+)$", re.MULTILINE)
+    known = dict(entry.findall(committed(PENDING_SPELLS, repository)))
+    added = [name for spell, name in entry.findall(path.read_text(encoding="utf-8")) if spell not in known]
+    return list(dict.fromkeys(added))
 
 
 def describe(
@@ -51,9 +74,17 @@ def describe(
                 details.append(f"add {callout_list(added)}")
             if removed:
                 details.append(f"remove {callout_list(removed)}")
-        if addon == "bigwigs_voice" and bigwigs_version and ability_sounds_changed:
-            kind = "feat"
-            details.append(f"sync ability callouts for BigWigs Voice {bigwigs_version}")
+        if addon == "bigwigs_voice" and ability_sounds_changed:
+            spells = new_pending_spells(repository)
+            if spells:
+                kind = "feat"
+                details.append(f"add {callout_list(spells)}")
+                all_added.update((name.casefold(), name) for name in spells)
+            # BigWigs_Voice's version is passed on every run, so only a new one is a sync.
+            synced = bigwigs_version != committed(VOICE_VERSION, repository).strip()
+            if bigwigs_version and (synced or not spells):
+                kind = "feat"
+                details.append(f"sync ability callouts for BigWigs Voice {bigwigs_version}")
         if details:
             prefix = f"{ADDONS[addon][0]}: " if len(affected) > 1 else ""
             descriptions.append(prefix + "; ".join(details))

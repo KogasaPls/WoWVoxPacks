@@ -246,6 +246,65 @@ jobs:
         # Last, so a failure anywhere above leaves ok unset for report-check-failures.
         id: passed
         run: echo "ok=true" >> "$GITHUB_OUTPUT"
+  check-bigwigs-spells:
+    runs-on: ubuntu-latest
+    # BigWigs_Voice can go months without syncing its spell lists, so this lists what BigWigs
+    # announces and BigWigs_Voice lacks. Like the NSRT check, a failure here reports no change.
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      needs_update: ${{ steps.compare-spells.outputs.needs_update }}
+      ok: ${{ steps.passed.outputs.ok }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/output/
+            !/output-forever/
+          sparse-checkout-cone-mode: false
+      - name: Download the BigWigs and BigWigs_Voice default branches
+        # The builder reads BigWigs_Voice's default branch too, so both see the same lists.
+        run: |
+          mkdir -p bigwigs-src voice-src
+          curl -sfL --retry 3 https://github.com/BigWigsMods/BigWigs/archive/HEAD.tar.gz \
+            | tar -xz -C bigwigs-src --strip-components=1
+          curl -sfL --retry 3 https://github.com/BigWigsMods/BigWigs_Voice/archive/HEAD.tar.gz \
+            | tar -xz -C voice-src --strip-components=1 --wildcards '*/Tools/*'
+      - name: List the announced spells without a recording
+        # Modules for the next patch wait for its build to go live.
+        run: |
+          curl -sf --retry 3 https://us.version.battle.net/v2/products/wow/versions -o versions.txt
+          build=$(python3 scripts/game_versions.py --live-build versions.txt)
+          python3 scripts/generate_bigwigs_pending_spells.py --bigwigs bigwigs-src --voice voice-src \
+            --build "$build" --output bigwigs-voice-pending-spells.new
+      - name: Compare against the tracked spells
+        id: compare-spells
+        run: |
+          for suffix in txt new; do
+            grep -vE '^(;|$)' "bigwigs-voice-pending-spells.${suffix}" | sort > "spells.${suffix}"
+          done
+          if cmp -s spells.txt spells.new; then
+            echo "Spells unchanged"
+            echo "needs_update=false" >> "$GITHUB_OUTPUT"
+          else
+            # diff prefixes every name, so none can start a workflow command.
+            echo "bigwigs-voice-pending-spells.txt changes (< removed, > added):"
+            diff spells.txt spells.new || true
+            echo "needs_update=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload the new spells
+        if: steps.compare-spells.outputs.needs_update == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bigwigs-pending-spells
+          path: bigwigs-voice-pending-spells.new
+      - name: Mark this check as passed
+        # Last, so a failure anywhere above leaves ok unset for report-check-failures.
+        id: passed
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
   check-live-build:
     runs-on: ubuntu-latest
     # The packs declare only the live interface, so a patch day needs a rebuild even when
@@ -356,7 +415,7 @@ jobs:
         id: passed
         run: echo "ok=true" >> "$GITHUB_OUTPUT"
   report-check-failures:
-    needs: [ check-nsrt-vocabulary, check-live-build, check-forever-live-build ]
+    needs: [ check-nsrt-vocabulary, check-bigwigs-spells, check-live-build, check-forever-live-build ]
     # The checks carry continue-on-error, so a failure leaves the run green and an issue is
     # its only visible trace. That also makes a check's result no failure signal, so this
     # reads ok, which only each check's last step sets. Nothing needs this job, so it never
@@ -374,6 +433,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NSRT_RESULT: ${{ needs.check-nsrt-vocabulary.result }}
           NSRT_OK: ${{ needs.check-nsrt-vocabulary.outputs.ok }}
+          SPELLS_RESULT: ${{ needs.check-bigwigs-spells.result }}
+          SPELLS_OK: ${{ needs.check-bigwigs-spells.outputs.ok }}
           LIVE_RESULT: ${{ needs.check-live-build.result }}
           LIVE_OK: ${{ needs.check-live-build.outputs.ok }}
           FOREVER_RESULT: ${{ needs.check-forever-live-build.result }}
@@ -403,17 +464,18 @@ jobs:
           }
           failed=0
           report "$NSRT_RESULT" "$NSRT_OK" "The NSRT vocabulary check is failing" || failed=1
+          report "$SPELLS_RESULT" "$SPELLS_OK" "The BigWigs spell check is failing" || failed=1
           report "$LIVE_RESULT" "$LIVE_OK" "The live build check is failing" || failed=1
           report "$FOREVER_RESULT" "$FOREVER_OK" "The Forever live build check is failing" || failed=1
           exit "$failed"
   create-pull-request:
-    needs: [ check-earlier-build, check-bigwigs-voice-version, check-nsrt-vocabulary, check-live-build, check-forever-live-build ]
-    # The NSRT and live build jobs carry continue-on-error, so their upstreams may be
+    needs: [ check-earlier-build, check-bigwigs-voice-version, check-nsrt-vocabulary, check-bigwigs-spells, check-live-build, check-forever-live-build ]
+    # The NSRT, BigWigs spell and live build jobs carry continue-on-error, so their upstreams may be
     # temporarily unavailable without blocking a BigWigs update. A failed BigWigs check must
     # still block this job: its version output would otherwise be committed as an empty
     # file. The lorrgs vocabulary is imported by hand (see scripts/extract_lorrgs_vocabulary.py);
     # this workflow only rebuilds from whatever is tracked.
-    if: ${{ needs.check-earlier-build.outputs.blocked == 'false' && (needs.check-bigwigs-voice-version.outputs.needs_update == 'true' || needs.check-nsrt-vocabulary.outputs.needs_update == 'true' || needs.check-live-build.outputs.needs_update == 'true' || needs.check-forever-live-build.outputs.needs_update == 'true') }}
+    if: ${{ needs.check-earlier-build.outputs.blocked == 'false' && (needs.check-bigwigs-voice-version.outputs.needs_update == 'true' || needs.check-nsrt-vocabulary.outputs.needs_update == 'true' || needs.check-bigwigs-spells.outputs.needs_update == 'true' || needs.check-live-build.outputs.needs_update == 'true' || needs.check-forever-live-build.outputs.needs_update == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     # The PR and its auto-merge use the PAT, given only to those two steps. The job's own token
@@ -447,6 +509,14 @@ jobs:
         run: |
           mv nsrt-vocabulary.new nsrt-vocabulary.txt
           mv nsrt-alert-vocabulary.new nsrt-alert-vocabulary.txt
+      - name: Download the new spells
+        if: ${{ needs.check-bigwigs-spells.outputs.needs_update == 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: bigwigs-pending-spells
+      - name: Apply the new spells
+        if: ${{ needs.check-bigwigs-spells.outputs.needs_update == 'true' }}
+        run: mv bigwigs-voice-pending-spells.new bigwigs-voice-pending-spells.txt
       - name: Follow the live build
         if: ${{ needs.check-live-build.outputs.game_version != '' }}
         env:
@@ -553,6 +623,7 @@ jobs:
             output-forever/
             appsettings.json
             bigwigs-voice-version.txt
+            bigwigs-voice-pending-spells.txt
             nsrt-vocabulary.txt
             nsrt-alert-vocabulary.txt
           sign-commits: true

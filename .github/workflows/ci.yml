@@ -69,7 +69,7 @@ jobs:
       - name: Build
         run: dotnet build -v q --nologo -warnaserror
       - name: Unit tests
-        run: dotnet test tests/WoWVoxPack.UnitTests -v q --nologo
+        run: dotnet test --project tests/WoWVoxPack.UnitTests
 
   lua:
     name: Generated Lua
@@ -94,7 +94,7 @@ jobs:
         # run, which has taken anywhere from 13 seconds to over 20 minutes.
         run: |
           sudo apt-get update
-          # CallbackHandler-1.0 needs loadstring, so the interpreter has to be 5.1-compatible.
+          # WoW runs Lua 5.1, so the interpreter has to be 5.1-compatible.
           sudo apt-get install -y luajit lua-check
           luajit -v
           luacheck --version

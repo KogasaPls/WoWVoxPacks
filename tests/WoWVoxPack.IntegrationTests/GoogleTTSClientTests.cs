@@ -6,8 +6,6 @@ using Microsoft.Extensions.Logging;
 
 using WoWVoxPack.TTS;
 
-using Xunit.Abstractions;
-
 namespace WoWVoxPack.IntegrationTests;
 
 public class GoogleTTSClientTests

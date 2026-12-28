@@ -19,3 +19,12 @@
 1308873	Null Gate
 1318467	Negation
 1301479	Eightfold Eclipse
+
+; -------------------------------------
+; Zone: The Venomous Abyss
+; -------------------------------------
+
+; Boss: Ula'tek
+1310738	Toxic Womb
+1310763	Fester Burst
+1299757	Toxic Incubation

@@ -1571,6 +1571,13 @@
     "Text": "Scatterbomb Canisters"
   },
   {
+    "Key": "1218508",
+    "FileName": "1218508.ogg",
+    "DisplayName": "Disguised",
+    "FormattedDisplayName": "Disguised",
+    "Text": "Disguised"
+  },
+  {
     "Key": "1218546",
     "FileName": "1218546.ogg",
     "DisplayName": "Biggest Baddest Bomb Barrage",
@@ -5906,6 +5913,20 @@
     "DisplayName": "Induction",
     "FormattedDisplayName": "Induction",
     "Text": "Induction"
+  },
+  {
+    "Key": "1310012",
+    "FileName": "1310012.ogg",
+    "DisplayName": "Mutating Elixir",
+    "FormattedDisplayName": "Mutating Elixir",
+    "Text": "Mutating Elixir"
+  },
+  {
+    "Key": "1310311",
+    "FileName": "1310311.ogg",
+    "DisplayName": "Storm Blessed",
+    "FormattedDisplayName": "Storm Blessed",
+    "Text": "Storm Blessed"
   },
   {
     "Key": "1310357",

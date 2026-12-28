@@ -13,7 +13,16 @@ _spec = importlib.util.spec_from_file_location(
 generator = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generator)
 
-LOADER = "\tpublic.isNext = build >= 120200\n"
+LOADER = """\
+	public.isNext = build >= 120200
+			currentSeason = {
+				[2811] = lw_cs, -- Beta Only
+			},
+			currentSeason = {
+				[1762] = not public.isNext and lw_cs or nil, -- Kings' Rest
+				[1195] = public.isNext and lw_cs or nil, -- Iron Docks
+			},
+"""
 TOC = "## Title: BigWigs [|cffeda55fThe Venomous Abyss|r]\n## X-BigWigs-LoadOn-InstanceId: 3004\n\nUlatek.lua\n!Options.lua\n"
 MODULE = '''
 local mod, CL = BigWigs:NewBoss("Ula'tek", 3004, 2895)
@@ -44,6 +53,51 @@ function mod:Womb()
 end
 '''
 
+# A dungeon from an old expansion: the live client only runs the second options and handlers.
+DUNGEON = '''
+local mod, CL = BigWigs:NewBoss("Dazar", 1762, 2172)
+function mod:GetOptions()
+	return {
+		268586, -- Blade Combo
+		269231, -- Hunting Leap
+	}
+end
+function mod:OnBossEnable()
+	self:Log("SPELL_CAST_START", "BladeCombo", 268586)
+	self:Log("SPELL_CAST_START", "HuntingLeap", 269231)
+end
+if mod:Retail() then -- Midnight+
+	function mod:GetOptions()
+		return {
+			268586, -- Blade Combo
+			1303488, -- Savage Maul
+			1303115, -- Aerial Smash
+		}
+	end
+	function mod:OnBossEnable()
+		self:Log("SPELL_CAST_START", "SavageMaul", 1303488)
+	end
+end
+function mod:BladeCombo(args)
+	self:Say(args.spellId, nil, nil, "BladeCombo")
+	self:PlaySound(args.spellId, "alert")
+end
+function mod:HuntingLeap(args)
+	self:PlaySound(269231, "alert")
+	self:PlaySound(args.spellId, "alert")
+end
+function mod:SavageMaul(args)
+	self:PlaySound(args.spellId, "alarm")
+end
+'''
+IRON_DOCKS = 'BigWigs:NewBoss("Skulloc", 1195, 1238)\n'
+LITTLEWIGS_TOC = """\
+## Title: LittleWigs
+BfA\\KingsRest\\Dazar.lua [AllowLoadGameType standard]
+WoD\\IronDocks\\Skulloc.lua [AllowLoadGameType standard]
+Classic\\Old.lua [AllowLoadGameType vanilla]
+"""
+
 
 class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
     def setUp(self):
@@ -55,6 +109,9 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
         self.write("bigwigs/Abyss/BigWigs_Abyss.toc", TOC)
         self.write("bigwigs/Abyss/Ulatek.lua", MODULE)
         self.write("bigwigs/Abyss/!Options.lua", "")
+        self.write("littlewigs/LittleWigs.toc", LITTLEWIGS_TOC)
+        self.write("littlewigs/BfA/KingsRest/Dazar.lua", 'BigWigs:NewBoss("Dazar", 1762, 2172)\n')
+        self.write("littlewigs/WoD/IronDocks/Skulloc.lua", IRON_DOCKS)
 
     def write(self, name, text):
         path = self.root / name
@@ -62,7 +119,8 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def generate(self, build="12.1.7.71586", tracked=""):
-        return generator.generate(self.root / "bigwigs", self.root / "voice", build, tracked)
+        return generator.generate(self.root / "bigwigs", self.root / "littlewigs", self.root / "voice",
+                                  build, tracked)
 
     @staticmethod
     def spells(text):
@@ -187,6 +245,70 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
         self.write("bigwigs/Abyss/BigWigs_Abyss.toc", TOC + "Gone.lua\n")
         self.assert_refused("Gone.lua")
 
+    def dungeon(self, module=DUNGEON, build="12.1.7.71586", tracked=""):
+        """The Kings' Rest entries, and what was left out."""
+        self.write("littlewigs/BfA/KingsRest/Dazar.lua", module)
+        text, refused = self.generate(build, tracked)
+        return [line for line in self.spells(text) if not line.startswith("1310")], refused
+
+    def test_a_returning_dungeon_lists_only_what_the_live_client_announces(self):
+        self.assertEqual((["1303488\tSavage Maul"], []), self.dungeon())
+        self.assertIn("; Zone: Kings' Rest\n", self.generate()[0])
+
+    def test_a_logged_spell_is_found_through_its_handler(self):
+        both = DUNGEON.replace('"SavageMaul", 1303488)', '"SavageMaul", 1303488, 1303115)')
+        self.assertEqual((["1303488\tSavage Maul", "1303115\tAerial Smash"], []), self.dungeon(both))
+
+    def test_a_handler_registered_without_spell_ids_is_reported(self):
+        entries, refused = self.dungeon(DUNGEON.replace('"SavageMaul", 1303488)', '"SavageMaul", unpack(ids))'))
+        self.assertEqual([], entries)
+        self.assertEqual(1, len(refused), refused)
+        self.assertIn("SavageMaul, registered", refused[0])
+
+    def test_a_next_patch_branch_waits_for_its_build(self):
+        module = DUNGEON.replace("mod:Retail()", "BigWigsLoader.isNext").replace("1762", "1195")
+        self.write("littlewigs/WoD/IronDocks/Skulloc.lua", module)
+        self.assertNotIn("1303488\tSavage Maul", self.entries())
+        self.assertIn("1303488\tSavage Maul", self.entries("12.2.0.72000"))
+
+    def test_the_other_branch_of_a_version_check_is_read_before_the_patch(self):
+        module = DUNGEON.replace("mod:Retail()", "BigWigsLoader.isNext").replace(
+            "1303488, -- Savage Maul", "1303488, -- Later").replace(
+            "\nend\nfunction mod:BladeCombo", """
+else -- XXX remove in 12.2
+	function mod:GetOptions()
+		return {
+			1303488, -- Sooner
+		}
+	end
+	function mod:OnBossEnable()
+		self:Log("SPELL_CAST_START", "SavageMaul", 1303488)
+	end
+end
+function mod:BladeCombo""")
+        self.assertEqual((["1303488\tSooner"], []), self.dungeon(module))
+
+    def test_a_dungeon_outside_the_season_adds_nothing_and_keeps_what_it_has(self):
+        later = "12.2.0.72000"
+        self.assertEqual(([], []), self.dungeon(build=later))
+        both = DUNGEON.replace('"SavageMaul", 1303488)', '"SavageMaul", 1303488, 1303115)')
+        self.assertEqual((["1303488\tSavage Maul"], []),
+                         self.dungeon(both, later, "1303488\tSavage Maul\n"))
+        self.write("voice/Tools/spells-mid-dung.txt", "1303488\tSavage Maul\n")
+        self.assertEqual(([], []), self.dungeon(build=later, tracked="1303488\tSavage Maul\n"))
+
+    def test_a_played_key_missing_from_the_options_is_reported(self):
+        self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("\t\t1310738, -- Toxic Womb\n", ""))
+        self.assert_left_out("1310738", "1310763\tFester Burst")
+
+    def test_a_season_that_cannot_be_read_is_refused(self):
+        for loader, message in ((LOADER.replace("currentSeason", "season"), "no dungeons"),
+                                (LOADER.replace("-- Kings' Rest", ""), "oddly"),
+                                (LOADER.replace("[1762]", "[9999]"), "no modules for Kings' Rest")):
+            with self.subTest(message):
+                self.write("bigwigs/Loader.lua", loader)
+                self.assert_refused(message)
+
     def test_the_exit_code_tells_a_partial_list_from_none(self):
         self.write("tracked.txt", "; none\n")
         output = self.root / "new.txt"
@@ -195,7 +317,8 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
             output.unlink(missing_ok=True)
             return subprocess.run(
                 [sys.executable, str(REPOSITORY_ROOT / "scripts/generate_bigwigs_pending_spells.py"),
-                 "--bigwigs", str(self.root / "bigwigs"), "--voice", str(self.root / "voice"),
+                 "--bigwigs", str(self.root / "bigwigs"),
+                 "--littlewigs", str(self.root / "littlewigs"), "--voice", str(self.root / "voice"),
                  "--build", "12.1.7.71586", "--tracked", str(self.root / "tracked.txt"),
                  "--output", str(output)], capture_output=True, text=True).returncode
 

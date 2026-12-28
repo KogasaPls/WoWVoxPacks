@@ -248,8 +248,9 @@ jobs:
         run: echo "ok=true" >> "$GITHUB_OUTPUT"
   check-bigwigs-spells:
     runs-on: ubuntu-latest
-    # BigWigs_Voice can go months without syncing its spell lists, so this lists what BigWigs
-    # announces and BigWigs_Voice lacks. Like the NSRT check, a failure here reports no change.
+    # BigWigs_Voice can go months without syncing its spell lists, so this lists what BigWigs and
+    # this season's LittleWigs dungeons announce and it lacks. Like the NSRT check, a failure here
+    # reports no change.
     continue-on-error: true
     permissions:
       contents: read
@@ -266,12 +267,14 @@ jobs:
             !/output/
             !/output-forever/
           sparse-checkout-cone-mode: false
-      - name: Download the BigWigs and BigWigs_Voice default branches
+      - name: Download the BigWigs, LittleWigs and BigWigs_Voice default branches
         # The builder reads BigWigs_Voice's default branch too, so both see the same lists.
         run: |
-          mkdir -p bigwigs-src voice-src
+          mkdir -p bigwigs-src littlewigs-src voice-src
           curl -sfL --retry 3 https://github.com/BigWigsMods/BigWigs/archive/HEAD.tar.gz \
             | tar -xz -C bigwigs-src --strip-components=1
+          curl -sfL --retry 3 https://github.com/BigWigsMods/LittleWigs/archive/HEAD.tar.gz \
+            | tar -xz -C littlewigs-src --strip-components=1
           curl -sfL --retry 3 https://github.com/BigWigsMods/BigWigs_Voice/archive/HEAD.tar.gz \
             | tar -xz -C voice-src --strip-components=1 --wildcards '*/Tools/*'
       - name: List the announced spells without a recording
@@ -282,7 +285,8 @@ jobs:
           curl -sf --retry 3 https://us.version.battle.net/v2/products/wow/versions -o versions.txt
           build=$(python3 scripts/game_versions.py --live-build versions.txt)
           listed=0
-          python3 scripts/generate_bigwigs_pending_spells.py --bigwigs bigwigs-src --voice voice-src \
+          python3 scripts/generate_bigwigs_pending_spells.py --bigwigs bigwigs-src \
+            --littlewigs littlewigs-src --voice voice-src \
             --build "$build" --tracked bigwigs-voice-pending-spells.txt \
             --output bigwigs-voice-pending-spells.new || listed=$?
           if [ "$listed" -eq 3 ]; then

@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace WoWVoxPack.IntegrationTests;
 
 /// <summary>
@@ -8,7 +10,10 @@ public sealed class PaidTtsFactAttribute : FactAttribute
 {
     public const string Variable = "WOWVOXPACK_RUN_PAID_TTS_TESTS";
 
-    public PaidTtsFactAttribute()
+    public PaidTtsFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null,
+        [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable(Variable) != "1")
         {

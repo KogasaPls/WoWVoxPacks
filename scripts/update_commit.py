@@ -1,10 +1,15 @@
 """Describe an automatic update using its rendered addon changes."""
 
 import argparse
+import re
 import secrets
 from pathlib import Path
 
 from release_notes import ADDONS, OUTPUT_ROOTS, git, packaged_addons, registered_callouts
+
+
+PENDING_SPELLS = "bigwigs-voice-pending-spells.txt"
+VOICE_VERSION = "bigwigs-voice-version.txt"
 
 
 def callout_list(names: list[str]) -> str:
@@ -12,6 +17,32 @@ def callout_list(names: list[str]) -> str:
     if len(names) > 3:
         displayed += f" and {len(names) - 3} more"
     return f"{displayed} callout{'s' if len(names) != 1 else ''}"
+
+
+def committed(name: str, repository: Path) -> str:
+    """The file at HEAD, or nothing when HEAD has no such file."""
+    if not git("ls-tree", "--name-only", "HEAD", "--", name, repository=repository):
+        return ""
+    return git("show", f"HEAD:{name}", repository=repository)
+
+
+def pending_spell_changes(repository: Path, recordings: set[str], deleted: set[str]) -> dict[str, list[str]]:
+    """Names this update added to, renamed in or removed from the pending spells, in file order.
+
+    Only spells whose recording changed count. One BigWigs_Voice caught up on leaves the list but
+    still has a recording, perhaps a new one, so only a deleted recording is a removal.
+    """
+    path = repository / PENDING_SPELLS
+    entry = re.compile(r"^(-?\d+)\t(.+)$", re.MULTILINE)
+    before = dict(entry.findall(committed(PENDING_SPELLS, repository)))
+    after = dict(entry.findall(path.read_text(encoding="utf-8") if path.is_file() else ""))
+    changes = {
+        "add": [name for spell, name in after.items() if spell in recordings and spell not in before],
+        "rename": [name for spell, name in after.items()
+                   if spell in recordings and before.get(spell, name) != name],
+        "remove": [name for spell, name in before.items() if spell in deleted and spell not in after],
+    }
+    return {verb: list(dict.fromkeys(names)) for verb, names in changes.items() if names}
 
 
 def describe(
@@ -29,10 +60,10 @@ def describe(
     )
     changed_paths = paths.splitlines()
     affected = packaged_addons(changed_paths)
-    ability_sounds_changed = any(
-        path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])
-        for path in changed_paths
-    )
+    ability_paths = [Path(path) for path in changed_paths
+                     if path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])]
+    ability_recordings = {path.stem for path in ability_paths}
+    deleted = ability_recordings - {path.stem for path in ability_paths if (repository / path).exists()}
     scope = next(iter(affected)) if len(affected) == 1 else "packs"
     descriptions = []
     kind = "fix"
@@ -51,9 +82,19 @@ def describe(
                 details.append(f"add {callout_list(added)}")
             if removed:
                 details.append(f"remove {callout_list(removed)}")
-        if addon == "bigwigs_voice" and bigwigs_version and ability_sounds_changed:
-            kind = "feat"
-            details.append(f"sync ability callouts for BigWigs Voice {bigwigs_version}")
+        if addon == "bigwigs_voice" and ability_recordings:
+            spells = pending_spell_changes(repository, ability_recordings, deleted)
+            if "add" in spells:
+                kind = "feat"
+            details += [f"{verb} {callout_list(names)}" for verb, names in spells.items()]
+            all_added.update((name.casefold(), name) for name in spells.get("add", []))
+            all_removed.update((name.casefold(), name) for name in spells.get("remove", []))
+            # BigWigs_Voice's version is passed on every run, so only a new one is a sync, or a
+            # forced rebuild that picked up its default branch.
+            synced = bigwigs_version != committed(VOICE_VERSION, repository).strip()
+            if bigwigs_version and (synced or not spells):
+                kind = "feat"
+                details.append(f"sync ability callouts for BigWigs Voice {bigwigs_version}")
         if details:
             prefix = f"{ADDONS[addon][0]}: " if len(affected) > 1 else ""
             descriptions.append(prefix + "; ".join(details))

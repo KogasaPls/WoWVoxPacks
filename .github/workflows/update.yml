@@ -254,7 +254,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      needs_update: ${{ steps.compare-spells.outputs.needs_update }}
+      # Without the uploaded list there is nothing to build from.
+      needs_update: ${{ steps.compare-spells.outputs.needs_update == 'true' && steps.upload-spells.outcome == 'success' }}
       ok: ${{ steps.passed.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
@@ -274,12 +275,21 @@ jobs:
           curl -sfL --retry 3 https://github.com/BigWigsMods/BigWigs_Voice/archive/HEAD.tar.gz \
             | tar -xz -C voice-src --strip-components=1 --wildcards '*/Tools/*'
       - name: List the announced spells without a recording
-        # Modules for the next patch wait for its build to go live.
+        id: list-spells
+        # Modules for the next patch wait for its build to go live. Exit 3 is a usable list that
+        # leaves something out: it still builds, and the last check below fails the job.
         run: |
           curl -sf --retry 3 https://us.version.battle.net/v2/products/wow/versions -o versions.txt
           build=$(python3 scripts/game_versions.py --live-build versions.txt)
+          listed=0
           python3 scripts/generate_bigwigs_pending_spells.py --bigwigs bigwigs-src --voice voice-src \
-            --build "$build" --output bigwigs-voice-pending-spells.new
+            --build "$build" --tracked bigwigs-voice-pending-spells.txt \
+            --output bigwigs-voice-pending-spells.new || listed=$?
+          if [ "$listed" -eq 3 ]; then
+            echo "incomplete=true" >> "$GITHUB_OUTPUT"
+          elif [ "$listed" -ne 0 ]; then
+            exit "$listed"
+          fi
       - name: Compare against the tracked spells
         id: compare-spells
         run: |
@@ -296,11 +306,17 @@ jobs:
             echo "needs_update=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Upload the new spells
+        id: upload-spells
         if: steps.compare-spells.outputs.needs_update == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: bigwigs-pending-spells
           path: bigwigs-voice-pending-spells.new
+      - name: Fail when the list leaves something out
+        if: steps.list-spells.outputs.incomplete == 'true'
+        run: |
+          echo "Some announced spells could not be listed; see the listing step" >&2
+          exit 1
       - name: Mark this check as passed
         # Last, so a failure anywhere above leaves ok unset for report-check-failures.
         id: passed

@@ -26,15 +26,23 @@ def committed(name: str, repository: Path) -> str:
     return git("show", f"HEAD:{name}", repository=repository)
 
 
-def new_pending_spells(repository: Path) -> list[str]:
-    """Names of the spells this update voices ahead of BigWigs_Voice, in file order."""
+def pending_spell_changes(repository: Path, recordings: set[str]) -> dict[str, list[str]]:
+    """Names this update added to, renamed in or removed from the pending spells, in file order.
+
+    Only spells whose recording changed count: one BigWigs_Voice caught up on leaves the list
+    and keeps its recording.
+    """
     path = repository / PENDING_SPELLS
-    if not path.is_file():
-        return []
     entry = re.compile(r"^(-?\d+)\t(.+)$", re.MULTILINE)
-    known = dict(entry.findall(committed(PENDING_SPELLS, repository)))
-    added = [name for spell, name in entry.findall(path.read_text(encoding="utf-8")) if spell not in known]
-    return list(dict.fromkeys(added))
+    before = dict(entry.findall(committed(PENDING_SPELLS, repository)))
+    after = dict(entry.findall(path.read_text(encoding="utf-8") if path.is_file() else ""))
+    changes = {
+        "add": [name for spell, name in after.items() if spell in recordings and spell not in before],
+        "rename": [name for spell, name in after.items()
+                   if spell in recordings and before.get(spell, name) != name],
+        "remove": [name for spell, name in before.items() if spell in recordings and spell not in after],
+    }
+    return {verb: list(dict.fromkeys(names)) for verb, names in changes.items() if names}
 
 
 def describe(
@@ -52,10 +60,10 @@ def describe(
     )
     changed_paths = paths.splitlines()
     affected = packaged_addons(changed_paths)
-    ability_sounds_changed = any(
-        path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])
-        for path in changed_paths
-    )
+    ability_recordings = {
+        Path(path).stem for path in changed_paths
+        if path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])
+    }
     scope = next(iter(affected)) if len(affected) == 1 else "packs"
     descriptions = []
     kind = "fix"
@@ -74,13 +82,15 @@ def describe(
                 details.append(f"add {callout_list(added)}")
             if removed:
                 details.append(f"remove {callout_list(removed)}")
-        if addon == "bigwigs_voice" and ability_sounds_changed:
-            spells = new_pending_spells(repository)
-            if spells:
+        if addon == "bigwigs_voice" and ability_recordings:
+            spells = pending_spell_changes(repository, ability_recordings)
+            if "add" in spells:
                 kind = "feat"
-                details.append(f"add {callout_list(spells)}")
-                all_added.update((name.casefold(), name) for name in spells)
-            # BigWigs_Voice's version is passed on every run, so only a new one is a sync.
+            details += [f"{verb} {callout_list(names)}" for verb, names in spells.items()]
+            all_added.update((name.casefold(), name) for name in spells.get("add", []))
+            all_removed.update((name.casefold(), name) for name in spells.get("remove", []))
+            # BigWigs_Voice's version is passed on every run, so only a new one is a sync, or a
+            # forced rebuild that picked up its default branch.
             synced = bigwigs_version != committed(VOICE_VERSION, repository).strip()
             if bigwigs_version and (synced or not spells):
                 kind = "feat"

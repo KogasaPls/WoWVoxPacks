@@ -185,7 +185,7 @@ public class BigWigsVoiceAddOnServiceTests
         BigWigsVoicePendingSpells pending = BigWigsVoicePendingSpells.Load(path);
 
         Assert.Equal(entries.Length, pending.SoundFiles.Count);
-        Assert.All(pending.SoundFiles, sound => Assert.Matches(@"^\d+$", sound.SpellId));
+        Assert.All(pending.SoundFiles, sound => Assert.Matches(@"^-?\d+$", sound.SpellId));
         Assert.Equal(pending.SoundFiles.Count, pending.SoundFiles.Select(sound => sound.SpellId).Distinct().Count());
     }
 

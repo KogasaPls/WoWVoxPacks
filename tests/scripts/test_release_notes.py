@@ -326,6 +326,7 @@ class GitTests(unittest.TestCase):
         (self.directory / "bigwigs-voice-pending-spells.txt").write_text(
             "; Boss: Kith'ix\n1301511\tVoidswarm\n\n; Boss: Ula'tek\n1310738\tToxic Womb\n1310763\tFester Burst\n")
         (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/1310738.ogg").write_text("recording")
+        (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/1310763.ogg").write_text("recording")
 
     def test_updater_names_spells_voiced_ahead_of_bigwigs_voice(self):
         """An unmoved BigWigs_Voice version synced nothing, so the title must not claim it did."""
@@ -344,6 +345,33 @@ class GitTests(unittest.TestCase):
             "sync ability callouts for BigWigs Voice v12.1.5",
             self.update_subject("--bigwigs-version", "v12.1.5"),
         )
+
+    def test_updater_names_a_pending_spell_it_drops_or_rerecords(self):
+        sounds = self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds"
+        pending = self.directory / "bigwigs-voice-pending-spells.txt"
+        self.pending_spell_update()
+        self.commit("feat(bigwigs_voice): add Ula'tek callouts")
+
+        pending.write_text("1301511\tVoidswarm\n1310738\tToxic Brood\n1310763\tFester Burst\n")
+        (sounds / "1310738.ogg").write_text("new recording")
+        self.assertEqual("fix(bigwigs_voice): rename Toxic Brood callout",
+                         self.update_subject("--bigwigs-version", "v12.1.0.4"))
+
+        self.commit("fix(bigwigs_voice): rename Toxic Brood callout")
+        pending.write_text("1301511\tVoidswarm\n1310763\tFester Burst\n")
+        (sounds / "1310738.ogg").unlink()
+        outputs = self.update_outputs("--bigwigs-version", "v12.1.0.4")
+        self.assertEqual("fix(bigwigs_voice): remove Toxic Brood callout", outputs["subject"])
+        self.assertEqual("Toxic Brood", outputs["removed"])
+
+    def test_a_spell_bigwigs_voice_caught_up_on_is_not_removed(self):
+        self.pending_spell_update()
+        self.commit("feat(bigwigs_voice): add Ula'tek callouts")
+        (self.directory / "bigwigs-voice-pending-spells.txt").write_text("; none\n")
+        (self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds/2.ogg").write_text("recording")
+
+        self.assertEqual("feat(bigwigs_voice): sync ability callouts for BigWigs Voice v12.1.5",
+                         self.update_subject("--bigwigs-version", "v12.1.5"))
 
     def test_a_compatibility_only_update_does_not_claim_new_ability_callouts(self):
         self.commit("fix(bigwigs_voice): support WoW 12.1.0", **{

@@ -1,4 +1,6 @@
 import importlib.util
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,16 +61,22 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def generate(self, build="12.1.7.71586"):
-        return generator.generate(self.root / "bigwigs", self.root / "voice", build)
+    def generate(self, build="12.1.7.71586", tracked=""):
+        return generator.generate(self.root / "bigwigs", self.root / "voice", build, tracked)
+
+    @staticmethod
+    def spells(text):
+        return [line for line in text.splitlines() if line and not line.startswith(";")]
 
     def entries(self, build="12.1.7.71586"):
-        return [line for line in self.generate(build).splitlines() if line and not line.startswith(";")]
+        text, refused = self.generate(build)
+        self.assertEqual([], refused)
+        return self.spells(text)
 
     def test_lists_announced_spells_the_voice_pack_lacks_in_option_order(self):
         self.assertEqual(["1310738\tToxic Womb", "1310763\tFester Burst"], self.entries())
-        self.assertIn("; Zone: The Venomous Abyss\n", self.generate())
-        self.assertIn("; Boss: Ula'tek\n", self.generate())
+        self.assertIn("; Zone: The Venomous Abyss\n", self.generate()[0])
+        self.assertIn("; Boss: Ula'tek\n", self.generate()[0])
 
     def test_a_spell_leaves_the_list_once_the_voice_pack_has_it(self):
         self.write("voice/Tools/spells-mid-dung.txt", "1310738\tToxic Womb\n")
@@ -76,23 +84,49 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
 
     def test_a_next_patch_module_waits_for_its_build(self):
         self.write("bigwigs/Abyss/Ulatek.lua", "if not BigWigsLoader.isNext then return end\n" + MODULE)
-        self.assertEqual([], self.entries())
-        self.assertEqual(2, len(self.entries("12.2.0.72000")))
+        self.write("bigwigs/Loader.lua", LOADER.replace("120200", "120205"))
+        self.assertEqual([], self.entries("12.2.0.72000"))
+        self.assertEqual(2, len(self.entries("12.2.5.72000")))
 
     def test_two_modules_announcing_one_spell_list_it_once(self):
         self.write("bigwigs/Abyss/BigWigs_Abyss.toc", TOC + "Second.lua\n")
         self.write("bigwigs/Abyss/Second.lua", MODULE.replace("Ula'tek", "Second"))
         self.assertEqual(2, len(self.entries()))
-        self.assertNotIn("; Boss: Second", self.generate())
+        self.assertNotIn("; Boss: Second", self.generate()[0])
+
+    def test_a_world_boss_addon_counts(self):
+        self.write("bigwigs/Abyss/BigWigs_Abyss.toc", TOC.replace("LoadOn-InstanceId", "LoadOn-WorldBoss"))
+        self.assertEqual(2, len(self.entries()))
+
+    def test_journal_ids_are_negative(self):
+        self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("1310738", "-31766"))
+        self.assertEqual(["-31766\tToxic Womb", "1310763\tFester Burst"], self.entries())
+        self.write("voice/Tools/spells-mid-raid.txt", "-31766\tToxic Womb\n1292188\tCaustic Waves\n")
+        self.assertEqual(["1310763\tFester Burst"], self.entries())
 
     def assert_refused(self, message, build="12.1.7.71586"):
         with self.assertRaisesRegex(generator.UpstreamShapeError, message):
             self.generate(build)
 
-    def test_a_key_known_only_at_runtime_is_refused(self):
+    def assert_left_out(self, message, *entries, tracked=""):
+        """One unreadable line costs only itself, and is reported."""
+        text, refused = self.generate(tracked=tracked)
+        self.assertEqual(list(entries), self.spells(text))
+        self.assertEqual(1, len(refused), refused)
+        self.assertRegex(refused[0], message)
+
+    def test_a_key_known_only_at_runtime_is_left_out(self):
         self.write("bigwigs/Abyss/Ulatek.lua",
                    MODULE.replace('PlaySound(1310738,', "PlaySound(args.spellId,"))
-        self.assert_refused("Ulatek.lua.*args.spellId")
+        self.assert_left_out("Ulatek.lua.*args.spellId", "1310763\tFester Burst")
+
+    def test_an_unreadable_line_never_drops_a_tracked_spell(self):
+        kept = ("1310738\tToxic Womb", "1310763\tFester Burst")
+        for module in (MODULE.replace('PlaySound(1310738,', "PlaySound(args.spellId,"),
+                       MODULE.replace("Toxic Womb", "Toxic/Womb")):
+            with self.subTest():
+                self.write("bigwigs/Abyss/Ulatek.lua", module)
+                self.assert_left_out("Ulatek.lua", *kept, tracked="1310738\tToxic Womb\n")
 
     def test_notes_after_a_name_are_not_spoken(self):
         for comment in ("Toxic Womb (1287265)", "Toxic Womb [Stage 1 Only]", "Toxic Womb,",
@@ -101,20 +135,26 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
                 self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("Toxic Womb", comment))
                 self.assertIn("1310738\tToxic Womb", self.entries())
 
-    def test_a_name_that_would_not_be_spoken_as_written_is_refused(self):
-        for name in ("Toxic=wuːm Womb", "<break/>", "???"):
+    def test_a_comment_that_is_not_a_name_is_left_out(self):
+        for name in ("Toxic=wuːm Womb", "<break/>", "???", "Light/Void Dive", "Zanzil's (Blue) Resurrection Elixir",
+                     "Voidblade Ambush, using 1227048 as 1227049 has no good tooltip info",
+                     "Haywire -- XXX Check this", "Toxic Womb TODO", "This one is only here for the sound"):
             with self.subTest(name):
                 self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("Toxic Womb", name))
-                self.assert_refused("1310738")
+                self.assert_left_out("1310738", "1310763\tFester Burst")
+
+    def test_a_boss_name_cannot_add_entries(self):
+        self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace('"Ula\'tek"', '"B\n../../x\tEvil\n; "'))
+        self.assert_refused("no boss modules")
 
     def test_addons_without_bosses_are_ignored(self):
         self.write("bigwigs/Core/BigWigs_Core.toc", "## Title: BigWigs [Core]\nBossPrototype.lua\n")
         self.write("bigwigs/Core/BossPrototype.lua", '-- BigWigs:NewBoss("x")\nself:PlaySound(key, sound)\n')
         self.assertEqual(2, len(self.entries()))
 
-    def test_a_missing_spell_without_a_name_is_refused(self):
+    def test_a_missing_spell_without_a_name_is_left_out(self):
         self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace(" -- Toxic Womb", ""))
-        self.assert_refused("1310738")
+        self.assert_left_out("1310738", "1310763\tFester Burst")
 
     def test_a_changed_layout_is_refused(self):
         self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("NewBoss", "NewModule"))
@@ -132,6 +172,24 @@ class GenerateBigWigsPendingSpellsTests(unittest.TestCase):
     def test_a_file_the_toc_names_but_the_checkout_lacks_is_refused(self):
         self.write("bigwigs/Abyss/BigWigs_Abyss.toc", TOC + "Gone.lua\n")
         self.assert_refused("Gone.lua")
+
+    def test_the_exit_code_tells_a_partial_list_from_none(self):
+        self.write("tracked.txt", "; none\n")
+        output = self.root / "new.txt"
+
+        def run():
+            output.unlink(missing_ok=True)
+            return subprocess.run(
+                [sys.executable, str(REPOSITORY_ROOT / "scripts/generate_bigwigs_pending_spells.py"),
+                 "--bigwigs", str(self.root / "bigwigs"), "--voice", str(self.root / "voice"),
+                 "--build", "12.1.7.71586", "--tracked", str(self.root / "tracked.txt"),
+                 "--output", str(output)], capture_output=True, text=True).returncode
+
+        self.assertEqual((0, True), (run(), output.exists()))
+        self.write("bigwigs/Abyss/Ulatek.lua", MODULE.replace("Toxic Womb", "Toxic/Womb"))
+        self.assertEqual((3, True), (run(), output.exists()))
+        self.write("bigwigs/Abyss/Ulatek.lua", "")
+        self.assertEqual((1, False), (run(), output.exists()))
 
 
 if __name__ == "__main__":

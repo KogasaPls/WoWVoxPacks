@@ -209,9 +209,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
         check = job(updater, "check-bigwigs-spells")
         self.assertIn("python3 scripts/generate_bigwigs_pending_spells.py", check)
         self.assertIn("path: bigwigs-voice-pending-spells.new", check)
+        self.assertIn('--build "$build" --tracked bigwigs-voice-pending-spells.txt', check)
+        self.assertIn("--wildcards '*/Tools/*'", check)
+        self.assertIn("if: steps.compare-spells.outputs.needs_update == 'true'", step(check, "Upload the new spells"))
+        self.assertIn("needs_update: ${{ steps.compare-spells.outputs.needs_update == 'true'"
+                      " && steps.upload-spells.outcome == 'success' }}", check)
 
         build = job(updater, "create-pull-request")
         header = build.split("\n    steps:", 1)[0]
+        artifact = "name: bigwigs-pending-spells\n"
+        self.assertIn(artifact, step(check, "Upload the new spells"))
+        self.assertIn(artifact, step(build, "Download the new spells") + "\n")
         condition = "if: ${{ needs.check-bigwigs-spells.outputs.needs_update == 'true' }}"
         self.assertIn("needs.check-bigwigs-spells.outputs.needs_update == 'true'", header)
         self.assertIn(condition, step(build, "Download the new spells"))
@@ -1032,6 +1040,27 @@ class HardeningTests(unittest.TestCase):
                 lines = result.stdout.splitlines()
                 self.assertEqual(sorted(logged), sorted(line for line in lines if line.startswith(("<", ">"))))
                 self.assertFalse([line for line in lines if line.startswith("::")])
+
+    def test_a_partial_spell_list_builds_and_still_fails_the_check(self):
+        check = job(self.read("update.yml"), "check-bigwigs-spells")
+        script = run_block(step(check, "List the announced spells without a recording"))
+        for code, expected, output_text in ((0, 0, ""), (3, 0, "incomplete=true\n"), (1, 1, "")):
+            with self.subTest(code), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                (directory / "bin").mkdir()
+                for name, body in (("curl", "exit 0"), ("python3", f'[[ "$*" == *generate* ]] && exit {code}\necho 1.2.3.4')):
+                    (directory / "bin" / name).write_text(f"#!/bin/bash\n{body}\n")
+                    (directory / "bin" / name).chmod(0o755)
+                output = directory / "output.txt"
+                output.touch()
+                result = run_script(script, directory, "exit 1\n", GITHUB_OUTPUT=str(output))
+                self.assertEqual(expected, result.returncode, result.stderr)
+                self.assertEqual(output_text, output.read_text())
+
+        failure = step(check, "Fail when the list leaves something out")
+        self.assertIn("if: steps.list-spells.outputs.incomplete == 'true'", failure)
+        self.assertIn("exit 1", failure)
+        self.assertLess(check.index("- name: Upload the new spells"), check.index("- name: Fail when the list"))
 
     def test_the_spell_comparison_ignores_comments_and_order(self):
         compare = run_block(step(job(self.read("update.yml"), "check-bigwigs-spells"),

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""List the spells BigWigs announces that BigWigs_Voice has no recording for yet."""
+"""List the spells BigWigs announces that BigWigs_Voice has no recording for yet.
+
+Exits 3 when it wrote the list but had to leave something out, naming it on stderr.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ RULE = "; -------------------------------------"
 
 BLOCK_COMMENT = re.compile(r"--\[(=*)\[.*?\]\1\]", re.DOTALL)
 LINE_COMMENT = re.compile(r"--.*")
-NEW_BOSS = re.compile(r'BigWigs:NewBoss\("([^"]+)"')
+NEW_BOSS = re.compile(r'BigWigs:NewBoss\("([^"\n]+)"')
 NEXT_GUARD = re.compile(r"^if not BigWigsLoader\.isNext then return end", re.MULTILINE)
 NEXT_BUILD = re.compile(r"\bisNext = build >= (\d+)")
 SOUND_CALL = re.compile(r":PlaySound\(\s*([^,)]+)")
@@ -25,10 +28,13 @@ SPELL_ID = re.compile(r"-?\d+")
 OPTIONS = re.compile(r"^function mod:GetOptions\(.*?^end", re.DOTALL | re.MULTILINE)
 OPTION = re.compile(r"^\s*\{?\s*(-?\d+)\b[^\n]*?--[ \t]*(\S[^\n]*?)[ \t]*$", re.MULTILINE)
 # What the option comments add after a name: "(1287265)", "[Stage 1 Only]", a stray comma.
-NOTE = re.compile(r"\s*(?:\s[(\[,]|,$).*")
-SPOKEN_NAME = re.compile(r"\w[\w ',.:!?&-]*")
+NOTE = re.compile(r"\s+(?:\([^()]*\)|\[[^\[\]]*\]|,.*)$|,$")
+# Developer remarks share these comments, and whatever passes is spoken: at most six words,
+# with no dash between them, spell ID or marker.
+SPOKEN_NAME = re.compile(r"(?!.*(?: -|\d{4}|XXX|TODO))\w[\w',.:!?&-]*(?: [\w'&][\w',.:!?&-]*){0,5}")
 BOSS_ADDON = re.compile(r"^## X-BigWigs-LoadOn-(?:InstanceId|WorldBoss):", re.MULTILINE)
 TITLE = re.compile(r"^## Title: BigWigs \[(?:\|c[0-9a-f]{8})?(.+?)(?:\|r)?\]", re.MULTILINE)
+TRACKED = re.compile(r"^(-?\d+)\t(.+)$", re.MULTILINE)
 VOICED = re.compile(r"^(-?\d+)\t", re.MULTILINE)
 
 
@@ -55,29 +61,38 @@ def interface(build: str) -> int:
     return major * 10000 + minor * 100 + patch
 
 
-def announced_spells(name: str, source: str) -> dict[int, str]:
+def announced_spells(name: str, source: str, tracked: dict[int, str],
+                     refused: list[str]) -> dict[int, str]:
     """Every spell ID the module plays a sound for and its name, in the module's option order.
 
     Keys such as "stages" name no spell. BigWigs_Voice records none of them, so BigWigs plays
-    its ordinary sound.
+    its ordinary sound. A module this cannot fully read keeps the spells already tracked, so a
+    changed line upstream never drops a recording.
     """
     source = BLOCK_COMMENT.sub("", source)
     played = set()
+    runtime = False
     for key in SOUND_CALL.findall(LINE_COMMENT.sub("", source)):
         key = key.strip()
         if SPELL_ID.fullmatch(key):
             played.add(int(key))
         elif not key.startswith('"'):
-            raise UpstreamShapeError(f"{name} plays a sound for a key set at runtime: {key}")
+            refused.append(f"{name} plays a sound for a key set at runtime: {key}")
+            runtime = True
     options = OPTIONS.search(source)
     names = {int(spell): NOTE.sub("", text)
              for spell, text in OPTION.findall(options[0] if options else "")}
+    if runtime:
+        played |= names.keys() & tracked.keys()
     ordered = {spell: names[spell] for spell in names if spell in played}
     return ordered | {spell: "" for spell in sorted(played - ordered.keys())}
 
 
-def generate(bigwigs: Path, voice: Path, build: str) -> str:
+def generate(bigwigs: Path, voice: Path, build: str, tracked_text: str = "") -> tuple[str, list[str]]:
+    """The list, and what had to be left out of it."""
     listed = voiced_spells(voice)
+    tracked = {int(spell): text for spell, text in TRACKED.findall(tracked_text)}
+    refused: list[str] = []
     sections = []
     modules = 0
     for toc in sorted(bigwigs.glob("*/BigWigs_*.toc")):
@@ -101,11 +116,15 @@ def generate(bigwigs: Path, voice: Path, build: str) -> str:
                     raise UpstreamShapeError(f"{name} waits for isNext, which Loader.lua does not set")
                 if interface(build) < int(threshold[1]):
                     continue
-            missing = {spell: text for spell, text in announced_spells(name, source).items()
-                       if spell not in listed}
-            unnamed = [str(spell) for spell, text in missing.items() if not SPOKEN_NAME.fullmatch(text)]
-            if unnamed:
-                raise UpstreamShapeError(f"{name} has no usable name for {', '.join(unnamed)}")
+            missing = {}
+            for spell, text in announced_spells(name, source, tracked, refused).items():
+                if spell in listed:
+                    continue
+                if not SPOKEN_NAME.fullmatch(text):
+                    refused.append(f"{name} has no usable name for {spell}: {text!r}")
+                    text = tracked.get(spell, "")
+                if text:
+                    missing[spell] = text
             if missing:
                 listed |= missing.keys()
                 bosses.append(f"; Boss: {boss[1]}\n"
@@ -116,7 +135,7 @@ def generate(bigwigs: Path, voice: Path, build: str) -> str:
             sections.append(f"{RULE}\n; Zone: {zone}\n{RULE}\n\n" + "\n".join(bosses))
     if not modules:
         raise UpstreamShapeError("BigWigs has no boss modules where they are expected")
-    return "\n".join([HEADER, *sections])
+    return "\n".join([HEADER, *sections]), refused
 
 
 def main() -> int:
@@ -124,15 +143,18 @@ def main() -> int:
     parser.add_argument("--bigwigs", type=Path, required=True, help="a BigWigs checkout")
     parser.add_argument("--voice", type=Path, required=True, help="a BigWigs_Voice checkout")
     parser.add_argument("--build", required=True, help="the live build, as game_versions.py prints it")
+    parser.add_argument("--tracked", type=Path, required=True, help="the list as committed")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        text = generate(args.bigwigs, args.voice, args.build)
+        text, refused = generate(args.bigwigs, args.voice, args.build, read(args.tracked))
     except UpstreamShapeError as error:
         print(error, file=sys.stderr)
         return 1
     args.output.write_text(text, encoding="utf-8")
-    return 0
+    for problem in refused:
+        print(problem, file=sys.stderr)
+    return 3 if refused else 0
 
 
 if __name__ == "__main__":

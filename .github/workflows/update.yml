@@ -284,9 +284,12 @@ jobs:
         run: |
           curl -sf --retry 3 https://us.version.battle.net/v2/products/wow/versions -o versions.txt
           build=$(python3 scripts/game_versions.py --live-build versions.txt)
+          # The game's own names confirm a renamed spell. Without them the list is only partial.
+          curl -sfL --retry 3 --max-time 300 "https://wago.tools/db2/SpellName/csv?build=${build}" \
+            -o spell-names.csv || : > spell-names.csv
           listed=0
           python3 scripts/generate_bigwigs_pending_spells.py --bigwigs bigwigs-src \
-            --littlewigs littlewigs-src --voice voice-src \
+            --littlewigs littlewigs-src --voice voice-src --names spell-names.csv \
             --build "$build" --tracked bigwigs-voice-pending-spells.txt \
             --output bigwigs-voice-pending-spells.new || listed=$?
           if [ "$listed" -eq 3 ]; then

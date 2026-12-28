@@ -364,6 +364,19 @@ class GitTests(unittest.TestCase):
         self.assertEqual("fix(bigwigs_voice): remove Toxic Brood callout", outputs["subject"])
         self.assertEqual("Toxic Brood", outputs["removed"])
 
+    def test_updater_names_a_spell_bigwigs_voice_still_has_under_an_old_name(self):
+        self.pending_spell_update()
+        sounds = self.directory / "output/Test/BigWigs_Voice_WoWVoxPacks_Test/Sounds"
+        (sounds / "381862.ogg").write_text("Infernocore")
+        self.commit("feat(bigwigs_voice): add Ula'tek callouts")
+        with (self.directory / "bigwigs-voice-pending-spells.txt").open("a") as pending:
+            pending.write("381862\tInferno Spit\n")
+        (sounds / "381862.ogg").write_text("Inferno Spit")
+
+        outputs = self.update_outputs("--bigwigs-version", "v12.1.0.4")
+        self.assertEqual("fix(bigwigs_voice): rename Inferno Spit callout", outputs["subject"])
+        self.assertEqual("", outputs["added"])
+
     def test_a_spell_bigwigs_voice_caught_up_on_is_not_removed(self):
         """Its own spelling or pronunciation hint can render the recording again."""
         self.pending_spell_update()

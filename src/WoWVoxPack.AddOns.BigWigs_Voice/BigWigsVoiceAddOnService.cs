@@ -38,7 +38,7 @@ public sealed class BigWigsVoiceAddOnService(
             .WithDisplayTitle($"BigWigs |cffff7f3f+|r|cffffffffVoice: WoWVoxPacks ({ttsSettings.Voice})|r")
             .AddFile("Core.lua", CoreLuaFile.Render)
             .AddSoundFiles(soundFiles)
-            .AddSoundFiles(pendingSpells.SoundFiles)
+            .AddSoundFiles(pendingSpells.SoundFiles.Except(pendingSpells.ListedUpstream(soundFiles)), overwrite: true)
             .AddSoundFiles(curated, overwrite: true)
             .BuildDraft(outputDirectoryBase);
     }

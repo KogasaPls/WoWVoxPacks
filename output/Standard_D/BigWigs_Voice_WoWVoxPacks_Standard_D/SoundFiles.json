@@ -5600,6 +5600,13 @@
     "Text": "Sever"
   },
   {
+    "Key": "1299757",
+    "FileName": "1299757.ogg",
+    "DisplayName": "Toxic Incubation",
+    "FormattedDisplayName": "Toxic Incubation",
+    "Text": "Toxic Incubation"
+  },
+  {
     "Key": "1299940",
     "FileName": "1299940.ogg",
     "DisplayName": "Vindictive Onslaught",
@@ -5920,6 +5927,20 @@
     "DisplayName": "Toxic Atrophy",
     "FormattedDisplayName": "Toxic Atrophy",
     "Text": "Toxic Atrophy"
+  },
+  {
+    "Key": "1310738",
+    "FileName": "1310738.ogg",
+    "DisplayName": "Toxic Womb",
+    "FormattedDisplayName": "Toxic Womb",
+    "Text": "Toxic Womb"
+  },
+  {
+    "Key": "1310763",
+    "FileName": "1310763.ogg",
+    "DisplayName": "Fester Burst",
+    "FormattedDisplayName": "Fester Burst",
+    "Text": "Fester Burst"
   },
   {
     "Key": "1311804",

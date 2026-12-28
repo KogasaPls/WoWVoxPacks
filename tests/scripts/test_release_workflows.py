@@ -211,6 +211,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("path: bigwigs-voice-pending-spells.new", check)
         self.assertIn('--build "$build" --tracked bigwigs-voice-pending-spells.txt', check)
         self.assertIn("--wildcards '*/Tools/*'", check)
+        self.assertIn('"https://wago.tools/db2/SpellName/csv?build=${build}"', check)
+        self.assertIn("-o spell-names.csv || : > spell-names.csv", check)
+        self.assertIn("--names spell-names.csv ", check)
+        for repository, directory in (("BigWigs", "bigwigs-src"), ("LittleWigs", "littlewigs-src")):
+            self.assertIn(f"https://github.com/BigWigsMods/{repository}/archive/HEAD.tar.gz", check)
+            self.assertIn(f"--{repository.lower()} {directory} ", check)
         self.assertIn("if: steps.compare-spells.outputs.needs_update == 'true'", step(check, "Upload the new spells"))
         self.assertIn("needs_update: ${{ steps.compare-spells.outputs.needs_update == 'true'"
                       " && steps.upload-spells.outcome == 'success' }}", check)

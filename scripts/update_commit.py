@@ -26,20 +26,22 @@ def committed(name: str, repository: Path) -> str:
     return git("show", f"HEAD:{name}", repository=repository)
 
 
-def pending_spell_changes(repository: Path, recordings: set[str], deleted: set[str]) -> dict[str, list[str]]:
+def pending_spell_changes(repository: Path, recordings: set[str], replaced: set[str],
+                          deleted: set[str]) -> dict[str, list[str]]:
     """Names this update added to, renamed in or removed from the pending spells, in file order.
 
     Only spells whose recording changed count. One BigWigs_Voice caught up on leaves the list but
-    still has a recording, perhaps a new one, so only a deleted recording is a removal.
+    still has a recording, perhaps a new one, so only a deleted recording is a removal. One that
+    replaced a recording was renamed, even when BigWigs_Voice made the old one.
     """
     path = repository / PENDING_SPELLS
     entry = re.compile(r"^(-?\d+)\t(.+)$", re.MULTILINE)
     before = dict(entry.findall(committed(PENDING_SPELLS, repository)))
     after = dict(entry.findall(path.read_text(encoding="utf-8") if path.is_file() else ""))
     changes = {
-        "add": [name for spell, name in after.items() if spell in recordings and spell not in before],
+        "add": [name for spell, name in after.items() if spell in recordings and spell not in before and spell not in replaced],
         "rename": [name for spell, name in after.items()
-                   if spell in recordings and before.get(spell, name) != name],
+                   if spell in recordings and before.get(spell, name if spell not in replaced else "") != name],
         "remove": [name for spell, name in before.items() if spell in deleted and spell not in after],
     }
     return {verb: list(dict.fromkeys(names)) for verb, names in changes.items() if names}
@@ -49,8 +51,8 @@ def describe(
     repository: Path, bigwigs_version: str, game_version: str, forever_version: str = ""
 ) -> tuple[str, list[str], list[str]]:
     """The subject, then every callout the rendered packs added and removed."""
-    paths = git("diff", "--name-only", "HEAD", "--", *OUTPUT_ROOTS, repository=repository)
-    paths += git(
+    tracked_paths = git("diff", "--name-only", "HEAD", "--", *OUTPUT_ROOTS, repository=repository)
+    paths = tracked_paths + git(
         "ls-files",
         "--others",
         "--exclude-standard",
@@ -64,6 +66,7 @@ def describe(
                      if path.endswith(".ogg") and "bigwigs_voice" in packaged_addons([path])]
     ability_recordings = {path.stem for path in ability_paths}
     deleted = ability_recordings - {path.stem for path in ability_paths if (repository / path).exists()}
+    replaced = {Path(path).stem for path in tracked_paths.splitlines()} & ability_recordings
     scope = next(iter(affected)) if len(affected) == 1 else "packs"
     descriptions = []
     kind = "fix"
@@ -83,7 +86,7 @@ def describe(
             if removed:
                 details.append(f"remove {callout_list(removed)}")
         if addon == "bigwigs_voice" and ability_recordings:
-            spells = pending_spell_changes(repository, ability_recordings, deleted)
+            spells = pending_spell_changes(repository, ability_recordings, replaced, deleted)
             if "add" in spells:
                 kind = "feat"
             details += [f"{verb} {callout_list(names)}" for verb, names in spells.items()]

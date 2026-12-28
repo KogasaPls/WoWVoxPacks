@@ -144,17 +144,32 @@ public class BigWigsVoiceAddOnServiceTests
     }
 
     [Fact]
-    public async Task BuildAddOnAsync_PrefersUpstream_WhenItListsAPendingSpell()
+    public async Task BuildAddOnAsync_PrefersUpstream_WhenItListsAPendingSpellUnderTheSameName()
     {
         BigWigsVoicePendingSpells pending =
             BigWigsVoicePendingSpells.Parse("pending.txt", "1301511\tVoidswarm\n");
         BigWigsVoiceAddOnService service = new(new StubOptions(Settings),
-            new FakeUpstreamClient([new BigWigsVoiceSoundFile("1301511", "Void Swarm")]), pending, NullLogger<BigWigsVoiceAddOnService>.Instance);
+            new FakeUpstreamClient([new BigWigsVoiceSoundFile("1301511", "Voidswarm=vɔɪd")]), pending, NullLogger<BigWigsVoiceAddOnService>.Instance);
 
         AddOnDraft draft = await service.BuildAddOnAsync("/tmp/output", TtsSettings, GameFlavor.Retail);
 
         SoundFile voidswarm = Assert.Single(draft.SoundFiles, sound => sound.FileName == "1301511.ogg");
-        Assert.Equal("Void Swarm", voidswarm.Text);
+        Assert.NotEmpty(voidswarm.ImportedPronunciations!);
+    }
+
+    [Fact]
+    public async Task BuildAddOnAsync_PrefersThePendingName_WhenUpstreamStillHasAnOldOne()
+    {
+        BigWigsVoicePendingSpells pending =
+            BigWigsVoicePendingSpells.Parse("pending.txt", "381862\tInferno Spit\n");
+        BigWigsVoiceSoundFile[] upstream = [new BigWigsVoiceSoundFile("381862", "Infernocore")];
+        BigWigsVoiceAddOnService service = new(new StubOptions(Settings),
+            new FakeUpstreamClient(upstream), pending, NullLogger<BigWigsVoiceAddOnService>.Instance);
+
+        AddOnDraft draft = await service.BuildAddOnAsync("/tmp/output", TtsSettings, GameFlavor.Retail);
+
+        Assert.Equal("Inferno Spit", Assert.Single(draft.SoundFiles, sound => sound.FileName == "381862.ogg").Text);
+        Assert.Empty(pending.ListedUpstream(upstream));
     }
 
     [Fact]

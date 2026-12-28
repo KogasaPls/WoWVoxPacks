@@ -34,7 +34,7 @@ if [[ -z "$lua_bin" ]]; then
 fi
 
 if [[ -z "$lua_bin" ]]; then
-    # CallbackHandler-1.0 needs loadstring, so 5.2+ is not a substitute.
+    # WoW runs Lua 5.1, so 5.2+ is not a substitute.
     echo "no luajit or lua5.1 on PATH" >&2
     exit 1
 fi

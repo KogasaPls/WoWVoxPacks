@@ -131,10 +131,13 @@ public class AddOnFileWriterTests : IDisposable
             Author = "Tester",
             Notes = "A test addon."
         };
+
+        // Large enough that a write nobody awaited is still running when the exception surfaces.
+        string first = new('-', 16_000_000);
         TtsSettings ttsSettings = new() { Voice = VoiceName.Neural2_C };
 
         AddOn addOn = new AddOnBuilder(settings, ttsSettings)
-            .AddFile("First.lua", _ => "-- first content")
+            .AddFile("First.lua", _ => first)
             .AddFile("Second.lua", _ => throw new InvalidOperationException("template failed"))
             .Build(_tempDirectory);
 
@@ -142,7 +145,7 @@ public class AddOnFileWriterTests : IDisposable
 
         string firstPath = Path.Combine(addOn.AddOnDirectory, "First.lua");
         Assert.True(File.Exists(firstPath));
-        Assert.Equal("-- first content", await File.ReadAllTextAsync(firstPath));
+        Assert.Equal(first.Length, new FileInfo(firstPath).Length);
     }
 
     public void Dispose()

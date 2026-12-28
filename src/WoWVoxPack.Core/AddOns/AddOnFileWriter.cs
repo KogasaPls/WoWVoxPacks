@@ -18,13 +18,12 @@ public static class AddOnFileWriter
 
     private static async Task WriteAddOnFilesAsync(AddOn addOn, CancellationToken cancellationToken)
     {
-        IEnumerable<Task> writeTasks = addOn.Files.Select(fileName =>
+        // One at a time: a template that throws must not leave an earlier write still running.
+        foreach (string fileName in addOn.Files)
         {
             string content = addOn.GetFileContent(fileName);
             string path = Path.Combine(addOn.AddOnDirectory, fileName);
-            return File.WriteAllTextAsync(path, content, cancellationToken);
-        });
-
-        await Task.WhenAll(writeTasks).ConfigureAwait(false);
+            await File.WriteAllTextAsync(path, content, cancellationToken).ConfigureAwait(false);
+        }
     }
 }

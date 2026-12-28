@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace WoWVoxPack.UnitTests;
 
 /// <summary>
@@ -6,7 +8,10 @@ namespace WoWVoxPack.UnitTests;
 /// </summary>
 public sealed class FfmpegFactAttribute : FactAttribute
 {
-    public FfmpegFactAttribute()
+    public FfmpegFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null,
+        [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (!OnPath("ffmpeg") && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")))
         {

@@ -15,6 +15,7 @@ function wow.install()
         frames = {},         -- every CreateFrame, so specs can fire events at them
         files = {},          -- sound paths that exist on disk
         loadedAddOns = {},   -- folder names C_AddOns.IsAddOnLoaded answers yes for
+        errors = {},         -- every message handed to geterrorhandler()
         secrets = {}         -- values issecretvalue answers yes for
     }
 
@@ -70,6 +71,14 @@ function wow.install()
             return true
         end
     }
+
+    _G.geterrorhandler = function()
+        return function(message) recorder.errors[#recorder.errors + 1] = message end
+    end
+
+    _G.securecallfunction = function(fn, ...) return fn(...) end
+
+    _G.C_TTSSettings = { GetSpeechRate = function() return 0 end }
 
     _G.issecretvalue = function(value) return recorder.secrets[value] == true end
 

@@ -1,10 +1,10 @@
--- Northern Sky Raid Tools, version 12.1.23 (## Version in NorthernSkyRaidTools.toc).
+-- Northern Sky Raid Tools, version 12.1.35 (## Version in NorthernSkyRaidTools.toc).
 --
 -- A verbatim excerpt of the three functions the WoWVoxPacks Northern Sky Raid Tools addon's hook
 -- sits in front of:
 --
---   * GetTTSSoundFile and NSAPI:TTS, Functions.lua lines 254 and 272
---   * NSI:CacheSounds, Reminders.lua line 1515
+--   * GetTTSSoundFile and NSAPI:TTS, Functions.lua lines 285 and 305
+--   * NSI:CacheSounds, Reminders.lua line 1583
 --
 -- Copied unchanged so the harness exercises NSRT's real lookup, normalisation and colour-code
 -- stripping. Only the surrounding scaffolding below is ours: in the addon, NSI is the private
@@ -91,7 +91,7 @@ function NSAPI:TTS(sound, voice) -- NSAPI:TTS("Bait Frontal")
             C_VoiceChat.SpeakText(
                 num,
                 sound,
-                C_TTSSettings and C_TTSSettings.GetSpeechRate() or 0,
+                C_TTSSettings.GetSpeechRate(),
                 NSRT.Settings.TTSVolume,
                 NSRT.Settings.TTSOverlap
             )

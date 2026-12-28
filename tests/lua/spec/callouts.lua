@@ -57,5 +57,6 @@ test("callouts: rejects registration when file is not known to the client", func
     world.recorder.unknownFiles = { [soundPath] = true }
     local registered = world.lsm:Register("sound", "TestKey", soundPath)
     falsy(registered, "LSM registered a file that C_UIFileAsset.IsKnownFile rejected")
+    equal(#world.recorder.errors, 1, "LSM did not report the rejected file")
 end)
 
